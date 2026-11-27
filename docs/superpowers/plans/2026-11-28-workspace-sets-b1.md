@@ -40,7 +40,11 @@
    зі зміною `rust/`. Pester чорною скринькою (`Check.*`, `SessionCheck.*`, `ConfigParity`) бере `bin/kit.exe` копії
    дерева (`Copy-KitTools` у `tools/tests/fixtures/KitFixtures.psm1`), тож у задачах 2–4 нову поведінку видно лише з
    локальною збіркою `cargo build --release`, покладеною в `bin/kit.exe` робочої копії для прогону. Вона в коміт не
-   йде: коміти — явним переліком шляхів без `bin/kit.exe`; `KitExe` у робочій копії до задачі 7 червоний — очікувано.
+   йде: коміти — явним переліком шляхів без `bin/kit.exe`. Передумова кожного такого прогону — зелений тест
+   `KitExe.Tests.ps1` «робоче дерево: вбудований відбиток = обчислений з rust/» (він червоний на застарілій збірці);
+   решта `KitExe` до задачі 7 червона — очікувано (не збірка поставки). Заперечне твердження чорної скриньки («немає
+   `undeclared-source`», «проби немає») завжди в одному `It` зі ствердним (немає помилки `manifest`, є `source-disabled`
+   чи рядок `вимкнено:`): старий розбирач відкидає `enabled`/`derived`, і заперечення на ньому було б зеленим.
    Бінарник поставки — один раз, у задачі 7.
 5. Тексти для людини — українською, у стилі наявних (`<де> — <що не так>`); `reason` у вивід — лише через функцію
    санітизації (рішення 4).
@@ -50,13 +54,13 @@
 | # | Рішення | Вплив на спеку |
 | --- | --- | --- |
 | 1 | Вимкнені джерела префлайт віддає окремим полем контексту `DisabledSources` (PowerShell) / `disabled_sources` (Rust) з полями воркспейс, ключ, `reason`; джерела контексту їх не містять. `config-preflight` друкує поле, і `ConfigParity` його порівнює. | немає (§5.1.2 — стан) |
-| 2 | `-Source <ключ вимкненого>` — зупинка в місці вибору джерел: PowerShell `Select-KitSources` (`throw`, код 1), Rust вибір джерел `check` (зупинка тим самим текстом). Порівняння ключа — без регістру, як наявне. | немає |
+| 2 | `-Source <ключ вимкненого>` — зупинка з текстом §5.1.2 у двох місцях вибору джерел: PowerShell `Select-KitSources` (`tools/lib/Preflight.psm1`, `throw`) і Rust `config::select_sources` (`rust/src/config/preflight.rs`, `Err` за `ctx.disabled_sources`) — його кличуть `session-check` (`session_check/command.rs`) і `config-preflight`, тож `ConfigParity` (випадки `Selects`) порівнює обидва тексти. У `check` ім'я `-Source` звіряє `validate_names` (`rust/src/check/mod.rs`) за маніфестом, де вимкнене джерело є, а `selected_sources` ковтає помилку `select_sources`: тому `validate_names` дає для вимкненого джерела той самий текст. Код виходу — наявне відображення кожної команди (PowerShell `throw` → 1, `UsageError` `check` → 2). Порівняння ключа — без регістру. Ключ, увімкнений в одному воркспейсі й вимкнений в іншому: без `-Workspace` — «у кількох воркспейсах» в усіх трьох місцях (як `validate_names` сьогодні); `unique-keys` (`rust/src/check/workspaces.rs`) рахує й вимкнені джерела `storage`, бо гілка `storage/<ключ>` стане спільною, щойно позначку знімуть. | §5.1.2 «зупинка» — код за наявним відображенням команди |
 | 3 | `enabled` приймає лише YAML-булеве; рядок `"false"` — помилка розбору (як інші типи в `manifest.rs`, `assert_scalar`). | немає |
-| 4 | Санітизація `reason` — одна функція Rust у модулі `config` (поруч із розбором маніфесту): згортання переводів рядка й керівних символів у пробіл, екранування `<`/`>`, стеля 200 символів за межею символу, лапки. Її кличуть `check` і `session-check`. PowerShell `reason` у вивід не друкує (зупинка `-Source` друкує — теж через санітизацію, PowerShell-копія тієї самої функції з тестом паритету в `ConfigParity`). | §5.1.3а — стеля конкретизована (200) |
+| 4 | Санітизація `reason` — функція Rust у модулі `config` (поруч із розбором маніфесту) і її PowerShell-копія в `tools/lib/Manifest.psm1`: згортання переводів рядка й керівних символів у пробіл, екранування `<`/`>`, стеля 200 символів за межею символу, лапки. Визначає обидві задача 2, бо там її вперше вживає зупинка `-Source`; далі кличуть `check` і `session-check`. Паритет копії: `config-preflight` друкує в `disabled_sources` уже санітизований `reason`, а PowerShell-контекст — так само, тож `ConfigParity` порівнює результат санітизації; випадок з багаторядковим `reason` і `<`/`>` — у `ConfigParityCases.ps1`. | §5.1.3а — стеля конкретизована (200) |
 | 5 | `disabled-source-has-set` і `source-set-path-missing` — у `rust/src/check/workspaces.rs` поруч з `undeclared_sources` (той самий обхід source-set); `source-disabled` — там само. | немає |
 | 6 | Похідний набір у `check/sources.rs`: гілка `vendor_tree` діє для `Vendor` і `Derived`; решта стражів за `truth` — лише для `Storage`/`Dump`/`Git`. Текст `vendor_tree` називає `truth` джерела, а не «vendor». | немає |
 | 7 | `session-check`: рядок `вимкнено: <ключ> — причина з маніфесту: "<reason>"` у тексті виводу в розділі стану сховищ; у JSON — масив `Disabled` (воркспейс, ключ, санітизований `reason`). Код виходу не змінюється. | немає |
-| 8 | `provision`: «набори поза джерелами контексту» = source-set `v8project.yaml` мінус ключі джерел контексту (без регістру). Непорожній → явний `sourceSet` для кожного `push`. Перетин `workPath` — по всіх source-set `v8project.yaml`. | немає |
+| 8 | `provision`: «набори поза джерелами контексту» = source-set `v8project.yaml` мінус ключі джерел контексту (без регістру). `$pushSets` (`tools/commands/provision.psm1`, зараз будується лише за основи `vendor`) будується й тоді, коли цей перелік непорожній: ключі джерел контексту без `vendor` і `derived`, `CONFIGURATION` першим. `Get-KitProvisionSteps`, гілка `file-empty`, зараз ігнорує `$PushSets` і друкує голий `push {}` — за ненульового `$PushSets` друкує `push` на кожен набір без `force` (як нинішній `push {}`); інші гілки — наявний `$pushStep` з `force`. Перетин `workPath` — по всіх source-set `v8project.yaml`. | немає |
 | 9 | Версія — наступний вільний patch лінії 2.0 на момент злиття (блок D теж бампає; хто зливає другим — перебазується). | немає |
 | 10 | Задача 0 правит у спеці рядок `Issue: #133` на `Issue: #154` (issue спеки, заведений `track` після злиття). | шапка спеки |
 
@@ -77,10 +81,19 @@
 3. **Вимкнене джерело не вимикає стражів дерева.** Перевірка: вимкнене `vendor`-джерело з оголошеним source-set і деревом
    без рядка `.gitignore` → `check` дає `error` `disabled-source-has-set` і код 1; ключ і набір у різному регістрі — теж
    `error`. Мутація: порівняння з урахуванням регістру чи пропуск правила — червоніє.
-4. **Похідний набір не виходить з-під `.gitignore`.** Перевірка: `truth: derived` без рядка `.gitignore` чи з
-   відстежуваним деревом → та сама знахідка, що для `vendor`. Мутація: стражі для `Derived` вимкнено зовсім — червоніє.
-5. **`reason` не підробляє контекст хука.** Перевірка: `reason: |` з переводами рядка й `</v8storagekit>` → у виводі
-   `session-check` один рядок, без сирого `<`/`>`, довжина ≤ стелі. Мутація: друк без санітизації — червоніє.
+4. **Похідний набір іде гілкою стража `vendor`, а не стражів дерев у git.** Сьогодні `Derived` пішов би гілкою
+   `!= Vendor` (`rust/src/check/sources.rs`, `check_source`), і `tree_not_ignored` дав би знахідку `gitignore` з тим самим
+   кодом і словом `.gitignore` — протилежну за змістом. Перевірка: (а) похідне дерево з рядком `.gitignore` → жодної
+   знахідки `gitignore`/`gitattributes`, немає тексту «має потрапляти в git» і `-text`; (б) без рядка `.gitignore` → текст
+   `vendor_tree` з `truth: derived`. Мутація: `Derived` лишається в гілці `!= Vendor` (рішення 6 не реалізоване) —
+   червоніє (а).
+5. **`reason` не підробляє контекст хука.** Перевірка на вході-пастці (рішення 4): у виводі `session-check` один рядок,
+   без сирого `<`/`>`, довжина ≤ стелі. Мутація: друк без санітизації — червоніє.
+
+**Вхід-пастка для санітизації** — один `reason` на всі перевірки санітизації (unit-тести, випадок `ConfigParity` з
+`-Source <вимкнене>`, чорна скринька `session-check`): багаторядковий блоковий скаляр, з керівним символом, з
+`</v8storagekit>`, довший за 200 символів і з кириличними (багатобайтовими) символами на межі стелі. Звичайний `reason`
+санітизації не доводить: на ньому паритет зелений і без неї.
 6. **`provision` не вантажить поза джерелами.** Перевірка: воркспейс зі `storage`-основою, розширенням і похідним
    набором — у кожному виді бази (`file-empty`, `file-dt`, `server-existing`) кожен `push` має `sourceSet`, похідного
    серед них немає. Мутація: умова явного `sourceSet` лише для основи `vendor` (як зараз) — червоніє.
@@ -93,8 +106,8 @@
 | --- | --- | --- |
 | 0 | Звірка якорів, поправка шапки спеки | — |
 | 1 | Розбір маніфесту: `enabled`/`reason`, `truth: derived` (Rust і PowerShell) | 0 |
-| 2 | Префлайт: вимкнені джерела, зупинка `-Source` (Rust і PowerShell), паритет | 1 |
-| 3 | `check`: три знахідки, стражі похідного набору, санітизація `reason` | 2 |
+| 2 | Префлайт: вимкнені джерела, зупинка `-Source`, санітизація `reason` (Rust і PowerShell), паритет | 1 |
+| 3 | `check`: три знахідки, стражі похідного набору | 2 |
 | 4 | `session-check`: рядок і масив `Disabled` | 3 |
 | 5 | `provision` і `supply-marker` | 2 |
 | 6 | Тексти: шаблон маніфесту, онбординг (#11), `storage-rules`, `storage-and-git` | 3, 4, 5 |
@@ -128,26 +141,30 @@
 
 ## Задача 2
 
-**Префлайт.** Файли: `rust/src/config/preflight.rs`, `rust/src/check/mod.rs` (вибір джерел), `tools/lib/Preflight.psm1`,
-`tools/tests/fixtures/ConfigParityCases.ps1`, `tools/tests/fixtures/KitFixtures.psm1` (якщо `New-KitFakeRepo` потребує
-`derived`), тести. Спека §5.1.2, рішення 1, 2.
+**Префлайт і санітизація `reason`.** Файли: `rust/src/config/preflight.rs` (`select_sources`, контекст,
+`config-preflight`), модуль санітизації в `rust/src/config/`, `rust/src/check/mod.rs` (`validate_names`),
+`tools/lib/Preflight.psm1`, `tools/lib/Manifest.psm1` (копія санітизації), `tools/tests/fixtures/ConfigParityCases.ps1`,
+`tools/tests/fixtures/KitFixtures.psm1` (якщо `New-KitFakeRepo` потребує `derived`), тести. Спека §5.1.2, рішення 1, 2, 4.
 
 **Done-when:** вимкнене джерело без source-set не зупиняє префлайт і потрапляє в `DisabledSources`; невимкнене без
-source-set — зупинка, як зараз; `-Source <вимкнене>` — зупинка з санітизованим `reason`; `kit sync` прев'ю на репозиторії
+source-set — зупинка, як зараз; `-Source <вимкнене>` — зупинка з санітизованим `reason` у `Select-KitSources`,
+`config::select_sources` і `validate_names`; санітизація — unit-тести Rust (переводи рядка, керівні, `<`/`>`, стеля на
+багатобайтових символах) і випадок `ConfigParity`; `kit sync` прев'ю на репозиторії
 з вимкненим і звичайним джерелом обробляє звичайне (чорна скринька, моки раннера як у `Sync.*`). Інваріант 1.
 
-**Перевірка:** `cargo test`; `-Only Preflight,ConfigParity,Sync.Guards` плюс викликачі `Select-KitSources`
-(`grep -rln 'Select-KitSources' tools/tests`).
+**Перевірка:** `cargo test`; `-Only Preflight,ConfigParity,Sync.Guards,Check.Codes` плюс викликачі `Select-KitSources`
+(`grep -rln 'Select-KitSources' tools/tests`); новий тест чорною скринькою `kit check -Source <вимкнене>` — ненульовий
+код і текст з причиною (без нього зелений `ConfigParity` доводить лише `config-preflight`, а не `check`).
 
 ## Задача 3
 
-**`check`.** Файли: `rust/src/check/workspaces.rs`, `rust/src/check/sources.rs`, модуль санітизації в `rust/src/config/`,
-тести Rust і `tools/tests/Check.Manifest.Tests.ps1`, `tools/tests/Check.GitPolicy.Tests.ps1`. Спека §5.1.3, рішення 4–6.
+**`check`.** Файли: `rust/src/check/workspaces.rs`, `rust/src/check/sources.rs`, тести Rust і
+`tools/tests/Check.Manifest.Tests.ps1`, `tools/tests/Check.GitPolicy.Tests.ps1`. Спека §5.1.3, рішення 5, 6 (санітизація —
+з задачі 2).
 
 **Done-when:** `source-disabled` `[i]` з санітизованим `reason`; `disabled-source-has-set` `error` (без регістру);
 `source-set-path-missing` `warn` з рецептом за `truth` (storage, vendor/dump, derived, незаявлений); похідний набір — без
-`undeclared-source` і під стражем `.gitignore`. Інваріанти 3, 4; санітизація — unit-тести функції (переводи рядка,
-керівні, `<`/`>`, стеля на багатобайтових символах).
+`undeclared-source` і під стражем `.gitignore`. Інваріанти 3, 4.
 
 **Перевірка:** `cargo test`; `-Only Check.Manifest,Check.GitPolicy,Check.Codes` з локальною збіркою (глобальне обмеження 4).
 
@@ -163,7 +180,8 @@ source-set — зупинка, як зараз; `-Source <вимкнене>` —
 
 ## Задача 5
 
-**`provision` і `supply-marker`.** Файли: `tools/commands/provision.psm1`, `tools/commands/supply-marker.psm1`,
+**`provision` і `supply-marker`.** Файли: `tools/commands/provision.psm1` (побудова `$pushSets`, `Get-KitProvisionSteps` —
+гілка `file-empty`, перевірка перетину `workPath`, функції власника), `tools/commands/supply-marker.psm1`,
 `tools/tests/Provision.Tests.ps1`, `tools/tests/SupplyMarker.Tests.ps1`. Спека §5.1.4, §5.1.2 (`supply-marker`), рішення 8.
 
 **Done-when:** інваріанти 6 і 7; похідний набір не рахується власником і в кількості запозичених об'єктів;
@@ -206,4 +224,12 @@ source-set — зупинка, як зараз; `-Source <вимкнене>` —
 
 ## Підсумок аудиту
 
-Заповнює автор після аудиту.
+Ризик: питання 7 (гейт) «так», 1–6 «ні». Раунд 1 паралельно: Sonnet «план проти спеки й коду» і Opus «гейт без хибного
+зеленого». Знайдено 6 major і 1 minor, 0 blocker, 0 security major; спростованих немає, кожну звірено з кодом.
+Виправлено: санітизація `reason` (Rust і PowerShell) перенесена в задачу 2, її паритет — через `disabled_sources` у
+`config-preflight`; зупинка `-Source` — у `config::select_sources` і `validate_names` (бо `selected_sources` ковтає
+помилку) з чорною скринькою `check`; `provision` — побудова `$pushSets` і гілка `file-empty` названі явно; інваріант 4 —
+мутація «`Derived` у гілці `!= Vendor`» і перевірка відсутності протилежного стража; передумова локальної збірки — тест
+відбитка робочого дерева, заперечення в парі зі ствердженням; вхід-пастка санітизації. З «не перевірено» аудиту взято
+ключ, вимкнений в одному воркспейсі й увімкнений в іншому (рішення 2). Раунд 2 не потрібен — тригера немає. Лишилось для
+виконавця: нормалізація шляху в `source-set-path-missing` (відносний шлях, файл замість теки) — тест у задачі 3.
