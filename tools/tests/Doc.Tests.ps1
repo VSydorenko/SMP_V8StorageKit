@@ -125,6 +125,14 @@ Describe 'doc — запобіжники' {
             git -C $repoU -c user.name=t -c user.email=t@t commit -q -m init 2>$null
             git -C $repoU rm -q bin/gone 2>$null
             git -C $repoU -c user.name=t -c user.email=t@t commit -q -m gone 2>$null
+            # Файли під ігнорованим шаблоном, додані `add -f` і видалені комітом: колись tracked, тож битий
+            # навіть під правилом .gitignore — з розширенням і без.
+            [System.IO.File]::WriteAllText((Join-Path $repoU '.gitignore'), "docs/old*`n")
+            foreach ($f in 'docs/old.log', 'docs/oldnoext') { [System.IO.File]::WriteAllText((Join-Path $repoU $f), "x`n") }
+            git -C $repoU add -f docs/old.log docs/oldnoext 2>$null
+            git -C $repoU -c user.name=t -c user.email=t@t commit -q -m old 2>$null
+            git -C $repoU rm -q docs/old.log docs/oldnoext 2>$null
+            git -C $repoU -c user.name=t -c user.email=t@t commit -q -m old-gone 2>$null
 
             function script:Invoke-AnchorsOn {
                 param([string]$Doc, [string]$Ignore = '')
@@ -177,5 +185,45 @@ Describe 'doc — запобіжники' {
             $plain.Code | Should -Be 1 -Because $plain.Out
             $plain.Out | Should -Match '(?m)^- docs/a\.md:3: немає шляху `docs/local\.md`$'
         }
+
+        It 'відносний лінк не на .md: ігнорована ціль — пропуск лише за правилом .gitignore, без правила — битий' {
+            $doc = "# A`n`n[i](../local.png)`n"
+            $ignored = Invoke-AnchorsOn -Doc $doc -Ignore "local.png`n"
+            $ignored.Code | Should -Be 0 -Because $ignored.Out
+            $plain = Invoke-AnchorsOn -Doc $doc
+            $plain.Code | Should -Be 1 -Because $plain.Out
+            $plain.Out | Should -Match '(?m)^- docs/a\.md:3: немає цілі посилання `\.\./local\.png`$'
+        }
+
+        It 'колись tracked під ігнорованим шаблоном і видалений — битий попри .gitignore (беквоти з розширенням і без, відносний лінк)' {
+            $doc = "# A`n`n``docs/old.log```n``docs/oldnoext```n[o](old.log)`n"
+            $r = Invoke-AnchorsOn -Doc $doc -Ignore "docs/old*`n"
+            $r.Code | Should -Be 1 -Because $r.Out
+            $r.Out | Should -Match '(?m)^- docs/a\.md:3: немає шляху `docs/old\.log`$' -Because $r.Out
+            $r.Out | Should -Match '(?m)^- docs/a\.md:4: немає шляху `docs/oldnoext`$' -Because $r.Out
+            $r.Out | Should -Match '(?m)^- docs/a\.md:5: немає цілі посилання `old\.log`$' -Because $r.Out
+        }
+    }
+
+    It 'anchors: збій git (репозиторій без жодного коміту) — шлях без розширення битий, а не «не перевірено»' {
+        $kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit-nocommit')
+        $kitRoot = Split-Path (Split-Path $kit -Parent) -Parent
+        $repo = Join-Path $TestDrive 'repo-nocommit'
+        foreach ($d in 'docs', 'tools', '.agents') { New-Item -ItemType Directory -Path (Join-Path $repo $d) -Force | Out-Null }
+        git -C $repo init -q 2>$null
+        [System.IO.File]::WriteAllText((Join-Path $repo '.agents/kit.profile.json'), '{ "docs": { "docs": "docs" } }')
+        [System.IO.File]::WriteAllText((Join-Path $repo 'tools/x.ps1'), "x`n")
+        [System.IO.File]::WriteAllText((Join-Path $repo 'docs/a.md'), "# A`n`n``tools/list```n")
+        # Контроль умови: у репо без комітів `git log` справді завершується кодом ≠ 0.
+        git -C $repo log -1 --format=%H 2>$null | Out-Null
+        $LASTEXITCODE | Should -Not -Be 0
+        Push-Location $repo
+        try {
+            $out = & pwsh -NoProfile -File (Join-Path $kitRoot 'tools/kit.ps1') doc anchors 2>&1 | ForEach-Object { [string]$_ }
+            $code = $LASTEXITCODE
+        } finally { Pop-Location }
+        $text = $out -join "`n"
+        $code | Should -Be 1 -Because $text
+        $text | Should -Match '(?m)^- docs/a\.md:3: немає шляху `tools/list`$'
     }
 }

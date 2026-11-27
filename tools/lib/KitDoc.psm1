@@ -857,17 +857,24 @@ function Test-DocIgnored {
     (Invoke-DocGit -RepoRoot $A.Root -Arguments @('check-ignore', '-q', '--no-index', $Rel)).ExitCode -eq 0
 }
 
+function Test-DocWasTracked {
+    # Відсутній шлях колись був у git (`git log -1 -- <шлях>` непорожній) — його видалення мусить лишатись
+    # битим: ні пропуск ігнорованого (файл під ігнорованим шаблоном, доданий `add -f`), ні «не перевірено»
+    # (tracked-файли без розширення: `bin/doc`) його не ховають. Збій git — теж «так»: сумнів іде в биті,
+    # не в зелений.
+    param([Parameter(Mandatory)]$A, [Parameter(Mandatory)][string]$Rel)
+    $r = Invoke-DocGit -RepoRoot $A.Root -Arguments @('--literal-pathspecs', 'log', '-1', '--format=%H', '--', $Rel)
+    ($r.ExitCode -ne 0) -or [bool]$r.Stdout.Trim()
+}
+
 function Test-DocNotFileLike {
-    # Відсутній шлях у беквотах, що не схожий на шлях файла: останній сегмент без розширення й без
-    # кінцевого `/` (метод MCP `tools/list`, гілка `docs/203-x` структурно не відрізняються від
-    # `skills/close-block`). Такий іде в окремий список «не перевірено», а не в биті й не в тихий
-    # пропуск. Шлях, що колись був у git (tracked-файли без розширення: `bin/doc`), — не сюди: його
-    # видалення мусить лишатись битим. Збій git — теж не сюди: сумнів іде в биті, не в зелений.
-    param([Parameter(Mandatory)]$A, [Parameter(Mandatory)][string]$Path)
+    # Шлях у беквотах, що не схожий на шлях файла: останній сегмент без розширення й без кінцевого `/`
+    # (метод MCP `tools/list`, гілка `docs/203-x` структурно не відрізняються від `skills/close-block`).
+    # Відсутній такий, якого не було в git, іде в окремий список «не перевірено», а не в биті й не в тихий
+    # пропуск.
+    param([Parameter(Mandatory)][string]$Path)
     if ($Path.EndsWith('/', [System.StringComparison]::Ordinal)) { return $false }
-    if ([System.IO.Path]::GetExtension((Get-DocFileNameOf -Path $Path))) { return $false }
-    $r = Invoke-DocGit -RepoRoot $A.Root -Arguments @('--literal-pathspecs', 'log', '-1', '--format=%H', '--', $Path)
-    ($r.ExitCode -eq 0) -and -not $r.Stdout.Trim()
+    -not [System.IO.Path]::GetExtension((Get-DocFileNameOf -Path $Path))
 }
 
 function Test-DocAnchorSource {
@@ -918,8 +925,10 @@ function Test-DocAnchorSource {
         if (Test-DocRepoPath -A $A -Token $pathPart) {
             $target = Join-DocPath -Root $root -Rel $pathPart
             if (-not (Test-DocPathExists -Path $target)) {
-                if (Test-DocIgnored -A $A -Rel $pathPart) { $A.Stats.skipped++; continue }
-                if (-not $tk.Link -and (Test-DocNotFileLike -A $A -Path $pathPart)) {
+                # Виняток «колись у git — битий» має пріоритет над обома послабленнями нижче.
+                $wasTracked = Test-DocWasTracked -A $A -Rel $pathPart
+                if (-not $wasTracked -and (Test-DocIgnored -A $A -Rel $pathPart)) { $A.Stats.skipped++; continue }
+                if (-not $wasTracked -and -not $tk.Link -and (Test-DocNotFileLike -Path $pathPart)) {
                     Add-DocBroken -Broken $A.Unchecked -Rel $rel -Text $text -Index $at -Message "``$pathPart``"
                     continue
                 }
@@ -942,7 +951,8 @@ function Test-DocAnchorSource {
             $target = if ($pathPart.StartsWith('/', [System.StringComparison]::Ordinal)) { Join-DocPath -Root $root -Rel $pathPart } else { [System.IO.Path]::GetFullPath($pathPart, [System.IO.Path]::GetDirectoryName($Src)) }
             if (-not (Test-DocPathExists -Path $target)) {
                 $tRel = [System.IO.Path]::GetRelativePath($root, $target).Replace('\', '/')
-                if (-not $tRel.StartsWith('../', [System.StringComparison]::Ordinal) -and -not [System.IO.Path]::IsPathRooted($tRel) -and (Test-DocIgnored -A $A -Rel $tRel)) {
+                $inRepo = -not $tRel.StartsWith('../', [System.StringComparison]::Ordinal) -and -not [System.IO.Path]::IsPathRooted($tRel)
+                if ($inRepo -and -not (Test-DocWasTracked -A $A -Rel $tRel) -and (Test-DocIgnored -A $A -Rel $tRel)) {
                     $A.Stats.skipped++
                     continue
                 }
