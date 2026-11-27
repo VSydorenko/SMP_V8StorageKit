@@ -109,4 +109,73 @@ Describe 'doc — запобіжники' {
         $text | Should -Match ([regex]::Escape('src/no/such.bsl'))
         $text | Should -Not -Match 'Cannot bind|не може бути порожн|empty string'
     }
+
+    Context 'anchors: «не перевірено» не відкриває хибного зеленого воріт (#115)' {
+        # Синтетичне дерево з tracked-файлами в docs/, tools/, skills/, bin/ — їхні перші сегменти стають
+        # коренями перевірки за замовчуванням. `bin/gone` був tracked і видалений комітом (контроль К7).
+        BeforeAll {
+            $kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit-unchecked')
+            $script:kitRootU = Split-Path (Split-Path $kit -Parent) -Parent
+            $script:repoU = Join-Path $TestDrive 'repo-unchecked'
+            foreach ($d in 'docs', 'tools', 'skills/s', 'bin', '.agents') { New-Item -ItemType Directory -Path (Join-Path $repoU $d) -Force | Out-Null }
+            git -C $repoU init -q 2>$null
+            [System.IO.File]::WriteAllText((Join-Path $repoU '.agents/kit.profile.json'), '{ "docs": { "docs": "docs" } }')
+            foreach ($f in 'docs/a.md', 'tools/x.ps1', 'skills/s/SKILL.md', 'bin/keep', 'bin/gone') { [System.IO.File]::WriteAllText((Join-Path $repoU $f), "# x`n") }
+            git -C $repoU add -A 2>$null
+            git -C $repoU -c user.name=t -c user.email=t@t commit -q -m init 2>$null
+            git -C $repoU rm -q bin/gone 2>$null
+            git -C $repoU -c user.name=t -c user.email=t@t commit -q -m gone 2>$null
+
+            function script:Invoke-AnchorsOn {
+                param([string]$Doc, [string]$Ignore = '')
+                [System.IO.File]::WriteAllText((Join-Path $repoU 'docs/a.md'), $Doc)
+                [System.IO.File]::WriteAllText((Join-Path $repoU '.gitignore'), $Ignore)
+                Push-Location $repoU
+                try {
+                    $out = & pwsh -NoProfile -File (Join-Path $kitRootU 'tools/kit.ps1') doc anchors 2>&1 | ForEach-Object { [string]$_ }
+                    [pscustomobject]@{ Code = $LASTEXITCODE; Out = ($out -join "`n") }
+                } finally { Pop-Location }
+            }
+        }
+
+        It 'К1, К2, К5, К6, К7 — кожен свій рядок «немає шляху»; К3, К4 — у списку «не перевірено» з ліком' {
+            $doc = "# A`n`n" + (@(
+                    '`docs/nope.md` К1'
+                    '`tools/nope.ps1` К2'
+                    '`tools/list` К3'
+                    '`docs/203-spec-fixes` К4'
+                    '[x](docs/nope) К5'
+                    '`skills/nope/` К6'
+                    '`bin/gone` К7'
+                ) -join "`n") + "`n"
+            $r = Invoke-AnchorsOn -Doc $doc
+            $r.Code | Should -Be 1 -Because $r.Out
+            # Інваріанти 1, 2, 5: код зведений на весь прогін, тож рядок звіту — для кожного контролю окремо.
+            foreach ($c in @(@(3, 'docs/nope.md'), @(4, 'tools/nope.ps1'), @(7, 'docs/nope'), @(8, 'skills/nope/'), @(9, 'bin/gone'))) {
+                $r.Out | Should -Match ('(?m)^- docs/a\.md:' + $c[0] + ': немає шляху `' + [regex]::Escape($c[1]) + '`$') -Because $r.Out
+            }
+            foreach ($c in @(@(5, 'tools/list'), @(6, 'docs/203-spec-fixes'))) {
+                $r.Out | Should -Match ('(?m)^  \? docs/a\.md:' + $c[0] + ': `' + [regex]::Escape($c[1]) + '`$') -Because $r.Out
+                $r.Out | Should -Not -Match ('(?m)^- .*' + [regex]::Escape($c[1]))
+            }
+            $r.Out | Should -Match 'не перевірено: 2' -Because $r.Out
+        }
+
+        It 'К3 сам — код 0, але рядок «не перевірено» з токеном і ненульовий лік (не зникає мовчки)' {
+            $r = Invoke-AnchorsOn -Doc "# A`n`n``tools/list`` К3`n"
+            $r.Code | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match '(?m)^  \? docs/a\.md:3: `tools/list`$' -Because $r.Out
+            $r.Out | Should -Match 'не схоже на шлях файла — не перевірено: 1'
+            $r.Out | Should -Match 'doc anchors: ok \(.*не перевірено 1\)'
+        }
+
+        It 'ігнорований шлях — пропуск лише за правилом .gitignore; той самий шлях без правила — битий' {
+            $doc = "# A`n`n``docs/local.md`` і [l](docs/local.md)`n"
+            $ignored = Invoke-AnchorsOn -Doc $doc -Ignore "docs/local.md`n"
+            $ignored.Code | Should -Be 0 -Because $ignored.Out
+            $plain = Invoke-AnchorsOn -Doc $doc
+            $plain.Code | Should -Be 1 -Because $plain.Out
+            $plain.Out | Should -Match '(?m)^- docs/a\.md:3: немає шляху `docs/local\.md`$'
+        }
+    }
 }

@@ -78,7 +78,9 @@ doc find <regex> [-In specs|plans|docs] [-CaseSensitive] [-Max <n>=20]
 doc anchors [<файли...>]
   Перевіряє посилання, шляхи репо (у зворотних лапках, у посиланнях і голим текстом), file:N за
   кінцем файла, вказівники § ("doc.md §6.4", скіл `x` § "Розділ") і #якорі (slug GitHub). Корпус за
-  замовчуванням: docs.anchors.include. Код 1 зі списком.
+  замовчуванням: docs.anchors.include. Код 1 зі списком. Відсутній шлях, ігнорований git, — пропуск.
+  Відсутній шлях у зворотних лапках без розширення й без кінцевого "/", якого ніколи не було в git
+  (метод MCP, назва гілки), — окремий список "не перевірено" з ліком; коду виходу він не змінює.
 '@
     refs    = @'
 doc refs <шлях...> [-Max <n>]    кожне посилання на ці файли/теки в усьому репо (документи, код,
@@ -737,7 +739,8 @@ function New-DocAnchorChecker {
         External  = $external
         RootsSet  = $null
         Cache     = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
-        Stats     = @{ files = 0; paths = 0; links = 0; sections = 0; fragments = 0; skipped = 0 }
+        Unchecked = [System.Collections.Generic.List[string]]::new()
+        Stats   = @{ files = 0; paths = 0; links = 0; sections = 0; fragments = 0; skipped = 0 }
     }
 }
 
@@ -847,6 +850,26 @@ function Test-DocSectionNames {
     }
 }
 
+function Test-DocIgnored {
+    # Відсутній шлях, який git називає ігнорованим (локальний профіль, артефакти), за задумом не лежить
+    # у репо — як вид `ignored` у голих шляхів (`Get-PathRefState`). Рішення — лише за відповіддю git.
+    param([Parameter(Mandatory)]$A, [Parameter(Mandatory)][string]$Rel)
+    (Invoke-DocGit -RepoRoot $A.Root -Arguments @('check-ignore', '-q', '--no-index', $Rel)).ExitCode -eq 0
+}
+
+function Test-DocNotFileLike {
+    # Відсутній шлях у беквотах, що не схожий на шлях файла: останній сегмент без розширення й без
+    # кінцевого `/` (метод MCP `tools/list`, гілка `docs/203-x` структурно не відрізняються від
+    # `skills/close-block`). Такий іде в окремий список «не перевірено», а не в биті й не в тихий
+    # пропуск. Шлях, що колись був у git (tracked-файли без розширення: `bin/doc`), — не сюди: його
+    # видалення мусить лишатись битим. Збій git — теж не сюди: сумнів іде в биті, не в зелений.
+    param([Parameter(Mandatory)]$A, [Parameter(Mandatory)][string]$Path)
+    if ($Path.EndsWith('/', [System.StringComparison]::Ordinal)) { return $false }
+    if ([System.IO.Path]::GetExtension((Get-DocFileNameOf -Path $Path))) { return $false }
+    $r = Invoke-DocGit -RepoRoot $A.Root -Arguments @('--literal-pathspecs', 'log', '-1', '--format=%H', '--', $Path)
+    ($r.ExitCode -eq 0) -and -not $r.Stdout.Trim()
+}
+
 function Test-DocAnchorSource {
     # Усі перевірки якорів одного файла; повертає список рядків-знахідок (порожній — усе гаразд).
     param([Parameter(Mandatory)]$A, [Parameter(Mandatory)][string]$Src)
@@ -893,12 +916,18 @@ function Test-DocAnchorSource {
         }
         $target = $null
         if (Test-DocRepoPath -A $A -Token $pathPart) {
-            $A.Stats.paths++
             $target = Join-DocPath -Root $root -Rel $pathPart
             if (-not (Test-DocPathExists -Path $target)) {
+                if (Test-DocIgnored -A $A -Rel $pathPart) { $A.Stats.skipped++; continue }
+                if (-not $tk.Link -and (Test-DocNotFileLike -A $A -Path $pathPart)) {
+                    Add-DocBroken -Broken $A.Unchecked -Rel $rel -Text $text -Index $at -Message "``$pathPart``"
+                    continue
+                }
+                $A.Stats.paths++
                 Add-DocBroken -Broken $broken -Rel $rel -Text $text -Index $at -Message "немає шляху ``$pathPart``"
                 continue
             }
+            $A.Stats.paths++
         } elseif ($pathPart.EndsWith('.md', [System.StringComparison]::Ordinal)) {
             if ($A.External.Contains((Get-DocFileNameOf -Path $pathPart))) { $A.Stats.skipped++; continue }
             $A.Stats.links++
@@ -912,6 +941,11 @@ function Test-DocAnchorSource {
             $A.Stats.links++
             $target = if ($pathPart.StartsWith('/', [System.StringComparison]::Ordinal)) { Join-DocPath -Root $root -Rel $pathPart } else { [System.IO.Path]::GetFullPath($pathPart, [System.IO.Path]::GetDirectoryName($Src)) }
             if (-not (Test-DocPathExists -Path $target)) {
+                $tRel = [System.IO.Path]::GetRelativePath($root, $target).Replace('\', '/')
+                if (-not $tRel.StartsWith('../', [System.StringComparison]::Ordinal) -and -not [System.IO.Path]::IsPathRooted($tRel) -and (Test-DocIgnored -A $A -Rel $tRel)) {
+                    $A.Stats.skipped++
+                    continue
+                }
                 Add-DocBroken -Broken $broken -Rel $rel -Text $text -Index $at -Message "немає цілі посилання ``$pathPart``"
                 continue
             }
@@ -1023,16 +1057,24 @@ function Test-DocAnchors {
     $broken = [System.Collections.Generic.List[string]]::new()
     foreach ($s in $sources) { $broken.AddRange([string[]](Test-DocAnchorSource -A $A -Src $s)) }
     $s = $A.Stats
-    $summary = "файлів $($s.files), шляхів $($s.paths), посилань $($s.links), розділів $($s.sections), #якорів $($s.fragments), пропущено $($s.skipped)"
+    $summary = "файлів $($s.files), шляхів $($s.paths), посилань $($s.links), розділів $($s.sections), #якорів $($s.fragments), пропущено $($s.skipped), не перевірено $($A.Unchecked.Count)"
     $fileArgs = Format-DocFiles -Files $Files
+    $out = [System.Collections.Generic.List[string]]::new()
+    # «Не перевірено» коду виходу не змінює, але й не зникає мовчки: окремий список із ліком, щоб справжній
+    # битий шлях без розширення лишався видимим людині.
+    if ($A.Unchecked.Count -gt 0) {
+        $out.Add("doc anchors: не схоже на шлях файла — не перевірено: $($A.Unchecked.Count)")
+        foreach ($u in $A.Unchecked) { $out.Add("  ? $u") }
+    }
     if ($broken.Count -gt 0) {
-        $out = [System.Collections.Generic.List[string]]::new()
         foreach ($b in $broken) { $out.Add("- $b") }
         $out.Add("doc anchors: биті: $($broken.Count) ($summary)")
         $out.Add("next: виправте рядки вище, потім doc anchors$fileArgs")
         return New-DocResult -Lines $out.ToArray() -Code $script:DocExit.Failed
     }
-    New-DocResult -Lines @("doc anchors: ok ($summary)", "next: doc lint$fileArgs") -Code $script:DocExit.Ok
+    $out.Add("doc anchors: ok ($summary)")
+    $out.Add("next: doc lint$fileArgs")
+    New-DocResult -Lines $out.ToArray() -Code $script:DocExit.Ok
 }
 
 # --- refs / history ---------------------------------------------------------------------------
