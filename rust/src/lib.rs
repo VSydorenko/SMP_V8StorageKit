@@ -12,6 +12,7 @@ pub mod config;
 pub mod gh;
 pub mod git;
 pub mod hooks;
+pub mod markdown;
 pub mod proc;
 pub mod profile;
 pub mod runner;

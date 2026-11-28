@@ -21,11 +21,16 @@ test = false
 # накладки й v8project.yaml (ADR-0018): точно та версія, що в Уніки й раннера, оновлюється лише разом із ними;
 # serde — трейти десеріалізації для читання скалярів вихідним текстом (config/yaml.rs) і `derive(Serialize)` для
 # JSON сигналу `session-check` (ADR-0021 п. 5: порядок полів — порядок оголошення); `serde_derive`,
-# `syn`, `quote`, `proc-macro2` уже в Cargo.lock — нових крейтів немає.
+# `syn`, `quote`, `proc-macro2` уже в Cargo.lock — нових крейтів немає;
+# regex — розбір markdown (огорожі, ATX-заголовки, slug GitHub, якорі `<a>`: модуль `markdown`) і текстові формати
+# `doc`/`track`/`review-pack` (R3, R4): ті самі шаблони, що в PowerShell-версіях, з тією самою семантикою
+# (ADR-0025 п. 3). Лише `regex`, без `fancy-regex`: ззаду-вперед-перевірки (`(?=…)`) він не потрібен — де вони були,
+# розбір ручний; крейт гарантує лінійний час без катастрофічного відкату на вхідних даних споживача.
 [dependencies]
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "=0.9.34"
+regex = "1"
 
 [profile.release]
 lto = true
