@@ -23,7 +23,9 @@ mod machine;
 mod sources;
 mod workspaces;
 
-use crate::config::{Context, Finding, Level, Source, manifest::Manifest, yaml::eq_ci};
+use crate::config::manifest::{Manifest, ManifestSource};
+use crate::config::preflight::disabled_source_stop;
+use crate::config::{Context, Finding, Level, Source, sanitize_reason, yaml::eq_ci};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -204,7 +206,9 @@ fn sorted_unique(mut items: Vec<String>) -> Vec<String> {
 }
 
 /// Імена `-Workspace`/`-Source` звіряються з самим маніфестом, а не з розв'язаним контекстом
-/// (воркспейс із помилкою конфігу в нього не потрапляє). Тексти — ті самі, що в `select_sources`.
+/// (воркспейс із помилкою конфігу в нього не потрапляє). Тексти — ті самі, що в `select_sources`; вимкнене джерело
+/// маніфест містить, тож `-Source <його ключ>` — зупинка з санітизованою причиною (`selected_sources` помилку
+/// `select_sources` ковтає).
 fn validate_names(manifest: &Manifest, opts: &Options) -> Result<(), UsageError> {
     let workspace = opts.workspace.as_deref().filter(|w| !w.is_empty());
     let mut workspaces: Vec<_> = manifest.workspaces.iter().collect();
@@ -224,13 +228,13 @@ fn validate_names(manifest: &Manifest, opts: &Options) -> Result<(), UsageError>
         workspaces = selected;
     }
     if let Some(s) = opts.source.as_deref().filter(|s| !s.is_empty()) {
-        let matched: Vec<&str> = workspaces
+        let matched: Vec<(&str, &ManifestSource)> = workspaces
             .iter()
             .flat_map(|w| {
                 w.sources
                     .iter()
                     .filter(|x| eq_ci(&x.key, s))
-                    .map(|_| w.path.as_str())
+                    .map(|x| (w.path.as_str(), x))
             })
             .collect();
         if matched.is_empty() {
@@ -249,10 +253,15 @@ fn validate_names(manifest: &Manifest, opts: &Options) -> Result<(), UsageError>
             )));
         }
         if matched.len() > 1 {
+            let names: Vec<&str> = matched.iter().map(|(w, _)| *w).collect();
             return Err(UsageError(format!(
                 "Ключ '{s}' є у кількох воркспейсах: {} — уточніть -Workspace.",
-                matched.join(", ")
+                names.join(", ")
             )));
+        }
+        if let Some((_, x)) = matched.first().filter(|(_, x)| !x.enabled) {
+            let reason = sanitize_reason(x.reason.as_deref().unwrap_or_default());
+            return Err(UsageError(disabled_source_stop(&x.key, &reason)));
         }
     }
     Ok(())

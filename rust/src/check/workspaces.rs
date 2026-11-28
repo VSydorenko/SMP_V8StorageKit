@@ -12,7 +12,7 @@ pub(super) fn check(c: &mut Collector, ctx: &Context, manifest: &Manifest, opts:
     summary(c, ctx, manifest, opts);
     agent_base_required(c, ctx, opts);
     main_branch(c, ctx, manifest);
-    unique_keys(c, ctx);
+    unique_keys(c, ctx, manifest);
     // Далі в PowerShell-порядку: накладка, джерела, воркспейси, хуки.
     let root = Path::new(&ctx.repo_root);
     guards::overlay_ignored(c, root);
@@ -184,18 +184,30 @@ fn main_branch(c: &mut Collector, ctx: &Context, manifest: &Manifest) {
 }
 
 /// `unique-keys`: ключі `truth: storage` унікальні в межах репозиторію (гілка `storage/<ключ>` одна).
-/// Порівняння без регістру (refs на NTFS); не залежить від `-Workspace`/`-Source`.
-fn unique_keys(c: &mut Collector, ctx: &Context) {
+/// Порівняння без регістру (refs на NTFS); не залежить від `-Workspace`/`-Source`. Рахуються джерела контексту й
+/// вимкнені джерела (план B1, рішення 2: гілка стане спільною, щойно позначку знімуть); `truth` і порядок — з
+/// маніфесту, бо вимкнене джерело в контексті `truth` не несе.
+fn unique_keys(c: &mut Collector, ctx: &Context, manifest: &Manifest) {
+    let counted = |w: &str, k: &str| {
+        ctx.workspaces
+            .iter()
+            .any(|x| x.path == w && x.sources.iter().any(|s| s.key == k))
+            || ctx
+                .disabled_sources
+                .iter()
+                .any(|d| d.workspace == w && d.key == k)
+    };
     let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
-    for src in ctx
-        .workspaces
-        .iter()
-        .flat_map(|w| w.sources.iter())
-        .filter(|s| s.truth == Truth::Storage)
-    {
-        match groups.iter_mut().find(|(k, _)| eq_ci(k, &src.key)) {
-            Some((_, list)) => list.push(src.workspace.as_str()),
-            None => groups.push((src.key.clone(), vec![src.workspace.as_str()])),
+    for w in &manifest.workspaces {
+        for src in w
+            .sources
+            .iter()
+            .filter(|s| s.truth == Truth::Storage && counted(&w.path, &s.key))
+        {
+            match groups.iter_mut().find(|(k, _)| eq_ci(k, &src.key)) {
+                Some((_, list)) => list.push(w.path.as_str()),
+                None => groups.push((src.key.clone(), vec![w.path.as_str()])),
+            }
         }
     }
     for (key, list) in groups.iter().filter(|(_, l)| l.len() > 1) {

@@ -69,6 +69,29 @@ function Assert-KitStoragePathForm {
     }
 }
 
+function ConvertTo-KitSafeReason {
+    <#
+    .SYNOPSIS
+        Причина вимкнення джерела (reason маніфесту), придатна до виводу: один рядок, без сирих < > ", не довша за
+        стелю, у лапках.
+    .DESCRIPTION
+        reason — вільний текст із репозиторію, а вивід kit і контекст хука агент читає як настанову kit. Керівні
+        символи (Cc) і U+2028/U+2029 — пробіл, пробіли зливаються й обрізаються по краях; < > " — &lt; &gt; &quot;;
+        стеля 200 символів після екранування (руни, не UTF-16: довший текст — 199 символів і «…»); результат у
+        подвійних лапках. Копія rust/src/config/reason.rs (sanitize_reason); паритет — ConfigParity (disabledSources).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Reason)
+    $flat = [regex]::Replace($Reason, '[\p{Cc}  ]', ' ')
+    $flat = [regex]::Replace($flat, ' {2,}', ' ').Trim(' ')
+    $escaped = $flat.Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;')
+    $runes = @($escaped.EnumerateRunes())
+    if ($runes.Count -gt 200) {
+        $escaped = (-join @($runes[0..198] | ForEach-Object { $_.ToString() })) + [string][char]0x2026
+    }
+    '"' + $escaped + '"'
+}
+
 function Read-KitManifest {
     <#
     .SYNOPSIS
@@ -363,4 +386,4 @@ function Resolve-KitInfobase {
     $Overlay.Infobases[$Name]
 }
 
-Export-ModuleMember -Function Assert-KitMapKeys, Read-KitManifest, Read-KitLocalOverlay, Resolve-KitInfobase, Save-KitOverlayAgentBase
+Export-ModuleMember -Function Assert-KitMapKeys, ConvertTo-KitSafeReason, Read-KitManifest, Read-KitLocalOverlay, Resolve-KitInfobase, Save-KitOverlayAgentBase
