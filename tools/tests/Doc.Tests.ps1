@@ -260,11 +260,36 @@ Describe 'doc — запобіжники' {
             $r.Out | Should -Match '(?m)^src/a\.ps1:5 \[only\]' -Because $r.Out
             $r.Out | Should -Match '(?m)^src/a\.ps1:6 \[only\]' -Because $r.Out
             $r.Out | Should -Not -Match 'a\.ps1:2 ' -Because $r.Out
-            # Контроль: без коми (буквальний рядок «B3,KD-») збігів немає.
-            $alt = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', 'B3,KD-{1}')
-            $alt.Out | Should -Match 'a\.ps1:6' -Because 'кома поза {…} ділить'
             $q = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', 'B{1,2}3')
             $q.Out | Should -Match '(?m)^src/a.ps1:6 ' -Because 'кома всередині {…} лишається квантифікатором'
+        }
+
+        It 'порожні елементи переліку не збігаються з усім: -Only ''B3,'' ≡ ''B3'', -Ignore ''B3,'' не ховає все' {
+            $base = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', 'B3')
+            $trail = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', 'B3,')
+            $trail.Out | Should -BeExactly $base.Out
+            $trail.Out | Should -Not -Match 'a\.ps1:7' -Because $trail.Out
+            $ign = Invoke-KitDocL -DocArgs @('history', '-Code', '-Ignore', 'B3,')
+            $ign.Out | Should -Match '(?m)^src/a\.ps1:2 ' -Because $ign.Out
+            $ign.Out | Should -Not -Match '(?m)^src/a\.ps1:1 ' -Because $ign.Out
+            $ign2 = Invoke-KitDocL -DocArgs @('history', '-Code', '-Ignore', 'B5,KD-')
+            $ign2.Out | Should -Not -Match '(?m)^src/a\.ps1:2 ' -Because $ign2.Out
+            $ign2.Out | Should -Match '(?m)^src/a\.ps1:1 ' -Because $ign2.Out
+            $none = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', ',,')
+            $none.Code | Should -Be 2 -Because $none.Out
+        }
+
+        It 'розбір переліку: клас [a,b] і \, лишаються, a,,b — дві альтернативи' {
+            $m = {
+                param($pat, $text)
+                & (Get-Module KitDoc) { param($p, $t) (New-DocUserRegex -Pattern $p -Flag '-Only').IsMatch($t) } $pat $text
+            }
+            & $m 'Z9[,;]Q1' 'Z9,Q1' | Should -BeTrue -Because 'кома в класі — літерал'
+            & $m 'Z9[,;]Q1' 'Z9Q1' | Should -BeFalse
+            & $m 'Z9\,Q1' 'Z9,Q1' | Should -BeTrue -Because 'екранована кома — літерал'
+            & $m 'Z9\,Q1' 'Z9Q1' | Should -BeFalse
+            & $m 'B5,,KD-' 'KD-4' | Should -BeTrue
+            & $m 'B5,,KD-' 'нічого' | Should -BeFalse -Because 'порожня альтернатива не збігається з усім'
         }
     }
 

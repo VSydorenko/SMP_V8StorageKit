@@ -1302,7 +1302,9 @@ function New-DocUserRegex {
     param([string]$Pattern, [string]$Flag)
     if ([string]::IsNullOrEmpty($Pattern)) { return $null }
     # Кома поза `{…}` і `[…]` ділить перелік на альтернативи: `B1,B3` ≡ `B1|B3`. Квантифікатор `{2,3}`
-    # і клас `[a,b]` лишаються як є.
+    # клас `[a,b]` і екранована `\,` лишаються як є. Порожні елементи (`B3,`, `a,,b`) відкидаються: порожня
+    # альтернатива збігається з будь-яким рядком. Перелік без жодного елемента — помилка виклику.
+    $items = [System.Collections.Generic.List[string]]::new()
     $sb = [System.Text.StringBuilder]::new()
     $brace = 0; $class = $false; $esc = $false
     foreach ($ch in $Pattern.ToCharArray()) {
@@ -1312,10 +1314,16 @@ function New-DocUserRegex {
         elseif ($ch -eq '[') { $class = $true }
         elseif ($ch -eq '{') { $brace++ }
         elseif ($ch -eq '}' -and $brace -gt 0) { $brace-- }
-        elseif ($ch -eq ',' -and $brace -eq 0) { [void]$sb.Append('|'); continue }
+        elseif ($ch -eq ',' -and $brace -eq 0) {
+            if ($sb.Length -gt 0) { $items.Add($sb.ToString()) }
+            [void]$sb.Clear()
+            continue
+        }
         [void]$sb.Append($ch)
     }
-    $Pattern = $sb.ToString()
+    if ($sb.Length -gt 0) { $items.Add($sb.ToString()) }
+    if ($items.Count -eq 0) { throw (New-DocException 'usage' "порожній перелік для ${Flag}: жодного елемента між комами") }
+    $Pattern = $items -join '|'
     try { return [regex]::new($Pattern, $script:Ci) } catch {
         throw (New-DocException 'usage' "некоректний regex для ${Flag}: $($_.Exception.Message)")
     }
