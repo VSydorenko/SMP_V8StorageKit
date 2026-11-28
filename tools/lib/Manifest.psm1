@@ -4,7 +4,7 @@ Set-StrictMode -Version Latest
 Import-Module "$PSScriptRoot/Yaml.psm1"
 
 # Словник truth і типові значення. Це єдине місце, де вони оголошені.
-$script:TruthValues         = @('storage', 'dump', 'vendor', 'git')
+$script:TruthValues         = @('storage', 'dump', 'vendor', 'git', 'derived')
 $script:DefaultStorageUser  = 'gitbot'
 $script:DefaultMainBranch   = 'main'
 
@@ -148,7 +148,7 @@ function Read-KitManifest {
         foreach ($key in @($srcRaw.Keys)) {
             $src    = $srcRaw[$key]
             $swhere = "$where, воркспейс '$wsPath', джерело '$key'"
-            Assert-KitMapKeys -Map $src -Allowed @('truth', 'storage', 'dump') -Required @('truth') -Where $swhere
+            Assert-KitMapKeys -Map $src -Allowed @('truth', 'storage', 'dump', 'enabled', 'reason') -Required @('truth') -Where $swhere
 
             $truth = [string]$src['truth']
             if ($script:TruthValues -notcontains $truth) {
@@ -181,6 +181,28 @@ function Read-KitManifest {
                         throw "$swhere — truth: git означає, що зовнішнього джерела немає: ні storage:, ні dump: тут не буває."
                     }
                 }
+                'derived' {
+                    if ($src.Contains('storage') -or $src.Contains('dump')) {
+                        throw "$swhere — truth: derived означає похідний набір без зовнішнього джерела: ні storage:, ні dump: тут не буває."
+                    }
+                }
+            }
+
+            # enabled/reason: правила truth вище діють і для вимкненого джерела — зняти позначку можна без іншої правки.
+            # enabled — лише YAML-булеве (рядок 'false' — помилка); enabled: false вимагає непорожнього reason, reason без
+            # enabled: false — помилка. Значення в текст не потрапляють. Те саме правило — rust/src/config/manifest.rs.
+            $enabled = $true
+            if ($src.Contains('enabled')) {
+                if ($src['enabled'] -isnot [bool]) {
+                    throw "$swhere — enabled: має бути булевим значенням true або false без лапок (значення не друкується)."
+                }
+                $enabled = $src['enabled']
+            }
+            $reason = $null
+            if ($src.Contains('reason')) { $reason = [string]$src['reason'] }
+            if ($enabled -and $null -ne $reason) { throw "$swhere — reason: буває лише разом з enabled: false." }
+            if (-not $enabled -and [string]::IsNullOrWhiteSpace($reason)) {
+                throw "$swhere — enabled: false потребує непорожнього reason: — чому джерело вимкнене."
             }
 
             $sources.Add([pscustomobject]@{
@@ -189,6 +211,8 @@ function Read-KitManifest {
                 StoragePath = $storagePath
                 StorageUser = $storageUser
                 DumpFrom    = $dumpFrom
+                Enabled     = $enabled
+                Reason      = $reason
             })
         }
         $workspaces.Add([pscustomobject]@{ Path = $wsPath; Sources = $sources.ToArray() })

@@ -118,6 +118,43 @@ Describe 'Manifest.psm1 — схема v8storagekit.yaml' {
         }
     }
 
+    Context 'enabled/reason і truth: derived (спека B1 §5.1.1, інваріант 2)' {
+        BeforeAll {
+            function script:Read-OneSource([string]$Name, [string]$Src) {
+                $p = Write-Yaml $Name @('version: 1', 'product: X', 'workspaces:', '  - path: A', '    sources:', "      a: $Src")
+                Read-KitManifest -Path $p
+            }
+        }
+        It 'enabled: false з reason і truth: derived приймаються; enabled: true — як без поля' {
+            $s = (Read-OneSource 'dis.yaml' "{ truth: storage, storage: { path: 'C:\st' }, enabled: false, reason: 'сховище закрите' }").Workspaces[0].Sources[0]
+            $s.Enabled | Should -BeFalse
+            $s.Reason | Should -BeExactly 'сховище закрите'
+            $s.StoragePath | Should -Be 'C:\st'
+            $on = (Read-OneSource 'on.yaml' '{ truth: git, enabled: true }').Workspaces[0].Sources[0]
+            $on.Enabled | Should -BeTrue
+            $on.Reason | Should -BeNullOrEmpty
+            $d = (Read-OneSource 'derived.yaml' '{ truth: Derived }').Workspaces[0].Sources[0]
+            $d.Truth | Should -BeExactly 'Derived'
+            $d.Enabled | Should -BeTrue
+        }
+        It '<Tag>: відмова з тим самим текстом, що в Rust' -ForEach @(
+            @{ Tag = 'reason без enabled'; Src = '{ truth: git, reason: x }'; Want = 'reason: буває лише разом з enabled: false.' }
+            @{ Tag = 'reason при enabled: true'; Src = '{ truth: git, enabled: true, reason: x }'; Want = 'reason: буває лише разом з enabled: false.' }
+            @{ Tag = 'enabled: false без reason'; Src = '{ truth: git, enabled: false }'; Want = 'enabled: false потребує непорожнього reason: — чому джерело вимкнене.' }
+            @{ Tag = 'порожній reason'; Src = "{ truth: git, enabled: false, reason: '' }"; Want = 'enabled: false потребує непорожнього reason: — чому джерело вимкнене.' }
+            @{ Tag = 'reason з пробілів'; Src = "{ truth: git, enabled: false, reason: '  ' }"; Want = 'enabled: false потребує непорожнього reason: — чому джерело вимкнене.' }
+            @{ Tag = "enabled: 'false' (рядок)"; Src = "{ truth: git, enabled: 'false', reason: x }"; Want = 'enabled: має бути булевим значенням true або false без лапок (значення не друкується).' }
+            @{ Tag = 'enabled: no'; Src = '{ truth: git, enabled: no, reason: x }'; Want = 'enabled: має бути булевим значенням true або false без лапок (значення не друкується).' }
+            @{ Tag = 'enabled: 0'; Src = '{ truth: git, enabled: 0, reason: x }'; Want = 'enabled: має бути булевим значенням true або false без лапок (значення не друкується).' }
+            @{ Tag = 'derived зі storage:'; Src = "{ truth: derived, storage: { path: 'C:\st' } }"; Want = 'truth: derived означає похідний набір без зовнішнього джерела: ні storage:, ні dump: тут не буває.' }
+            @{ Tag = 'derived з dump:'; Src = '{ truth: derived, dump: { from: dev } }'; Want = 'truth: derived означає похідний набір без зовнішнього джерела: ні storage:, ні dump: тут не буває.' }
+            @{ Tag = 'вимкнене storage без блоку storage: — ті самі правила truth'; Src = '{ truth: storage, enabled: false, reason: x }'; Want = 'truth: storage потребує блоку storage: { path: … }.' }
+        ) {
+            $m = try { Read-OneSource 'bad.yaml' $Src; 'не кинуло' } catch { $_.Exception.Message }
+            $m | Should -BeLike "*воркспейс 'A', джерело 'a' — $Want"
+        }
+    }
+
     Context 'mainBranch' {
         It 'типово main; явний master приймається' {
             $p = Write-Yaml 'master.yaml' @('version: 1', 'product: X', 'mainBranch: master', 'workspaces:', '  - path: A', '    sources:', '      a: { truth: git }')

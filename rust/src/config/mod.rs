@@ -135,7 +135,7 @@ impl fmt::Debug for RawConnection {
 const TRUTH_GIT: &str = "git";
 
 /// Словник `truth` — єдине місце, де він оголошений (як `$script:TruthValues`).
-pub const TRUTH_VALUES: [&str; 4] = ["storage", "dump", "vendor", TRUTH_GIT];
+pub const TRUTH_VALUES: [&str; 5] = ["storage", "dump", "vendor", TRUTH_GIT, "derived"];
 
 /// Джерело істини джерела конфігурації. Порівняння з рядком — без регістру, як `-notcontains`/`switch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +144,8 @@ pub enum Truth {
     Dump,
     Vendor,
     Git,
+    /// Похідний набір: дерево будує сам проєкт (збірка, генерація), зовнішнього джерела немає (§5.1.1).
+    Derived,
 }
 
 impl Truth {
@@ -154,6 +156,7 @@ impl Truth {
             "dump" => Some(Truth::Dump),
             "vendor" => Some(Truth::Vendor),
             TRUTH_GIT => Some(Truth::Git),
+            "derived" => Some(Truth::Derived),
             _ => None,
         }
     }
@@ -164,6 +167,7 @@ impl Truth {
             Truth::Dump => "dump",
             Truth::Vendor => "vendor",
             Truth::Git => TRUTH_GIT,
+            Truth::Derived => "derived",
         }
     }
 }
@@ -196,6 +200,7 @@ mod tests {
         assert_eq!(Truth::parse("Storage"), Some(Truth::Storage));
         assert_eq!(Truth::parse("VENDOR"), Some(Truth::Vendor));
         assert_eq!(Truth::parse("storage "), None);
-        assert_eq!(TRUTH_VALUES.len(), 4);
+        assert_eq!(Truth::parse("Derived"), Some(Truth::Derived));
+        assert_eq!(TRUTH_VALUES.len(), 5);
     }
 }

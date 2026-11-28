@@ -1,0 +1,14 @@
+#@ target: manifest
+#@ check: none
+#@ parity: class
+#@ decision: KD-10
+#@ rust-check: manifest
+#@ rust-starts: Маніфест {path}, воркспейс 'Alpha_SMB', джерело 'Alpha_SMB' — enabled: має бути булевим значенням true або false без лапок
+#@ note: PowerShell (powershell-yaml, [bool]::TryParse) читає fAlSe як булеве; Rust — лише написання YAML 1.2 core
+version: 1
+product: Fake
+workspaces:
+  - path: Alpha_SMB
+    sources:
+      base: { truth: vendor, dump: { from: dev } }
+      Alpha_SMB: { truth: git, enabled: fAlSe, reason: 'сховище закрите' }
