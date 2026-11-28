@@ -84,8 +84,9 @@ doc anchors [<файли...>]
 '@
     refs    = @'
 doc refs <шлях...> [-Max <n>]    кожне посилання на ці файли/теки в усьому репо (документи, код,
-                                 конфіги): повний шлях, відносне markdown-посилання, довге голе ім'я
-doc refs -Dead                   посилання будь-де в репо на неіснуючі файли в теках документації; код 1
+                                 конфіги): повний шлях, відносне markdown-посилання, довге голе ім'я,
+                                 мітка label — «спека <дата з імені файла> §N» (файл `YYYY-MM-DD-…`)
+doc refs -Dead                  посилання будь-де в репо на неіснуючі файли в теках документації; код 1
 '@
     debt    = @'
 doc debt <файл...>
@@ -95,8 +96,10 @@ doc debt <файл...>
     history = @'
 doc history [-Code | -Docs] [-Only <regex>] [-Ignore <regex>] [-Path <тека>...] [-Max <n>]
   Мітки етапів у коді (§N, Phase/Фаза N, Task N, PR #N) і фазова нарація в документах (корпус +
-  AGENTS/CLAUDE/README); код 1 зі списком. -Only лишає рядки з мітками самого блоку (назва, код,
-  PR #); -Ignore відкидає збіги; -Path обмежує сканування коду.
+  AGENTS/CLAUDE/README); код 1 зі списком. У коді також «блок B5», «рішення 3», «сесії C2».
+  -Only лишає рядки з мітками самого блоку (назва, код, PR #); збіг із -Only сам є міткою [only],
+  вбудована мітка не потрібна. -Only/-Ignore — regex; кома поза {…} і […] ділить перелік на
+  альтернативи (`B1,KD-` ≡ `B1|KD-`). -Path обмежує сканування коду.
 '@
     lint    = @'
 doc lint [<файли...>] [-List]
@@ -1146,7 +1149,8 @@ function Join-DocRelative {
 
 function Get-DocLineRefKind {
     # Чи посилається рядок файла `rel` на ціль `target` (файл або тека/): path | link | name | $null.
-    param([string]$Line, [string]$Rel, [string]$Target, [bool]$IsDir)
+    # Date — дата з імені цілі (`YYYY-MM-DD`): дає ще вид label — «спека <дата>», «спека kit <дата>».
+    param([string]$Line, [string]$Rel, [string]$Target, [bool]$IsDir, [string]$Date = '')
     if ($Line.Contains($Target)) { return 'path' }
     $targetNoSlash = $Target.TrimEnd('/')
     if ($Line.Contains('](')) {
@@ -1166,6 +1170,9 @@ function Get-DocLineRefKind {
     # Голе ім'я — лише довге й з розширенням, інакше шум (README.md, index.ts).
     if (-not $IsDir -and $name.Length -ge 12 -and $name.Contains('.')) {
         if ([regex]::IsMatch($Line, '(?<![\w./-])' + [regex]::Escape($name) + '(?![\w-])')) { return 'name' }
+    }
+    if ($Date -and $Line.Contains($Date)) {
+        if ([regex]::IsMatch($Line, $script:NbL + '(?:спек|план|spec|plan)\p{L}*(?:\s+\p{L}+)?\s+' + [regex]::Escape($Date) + '(?![\d])', $script:Ci)) { return 'label' }
     }
     return $null
 }
@@ -1191,8 +1198,10 @@ function Get-DocRefs {
         # Дешеве відсіювання файла до рядкового циклу: ціль, `](` або довге голе ім'я мусять бути в тексті.
         $tName = Get-DocFileNameOf -Path $t.Rel.TrimEnd('/')
         $nameCheck = (-not $t.IsDir) -and $tName.Length -ge 12 -and $tName.Contains('.')
+        $date = ''
+        if (-not $t.IsDir) { $dm = [regex]::Match($tName, '^(\d{4}-\d{2}-\d{2})-'); if ($dm.Success) { $date = $dm.Groups[1].Value } }
         foreach ($f in $files) {
-            if (-not ($f.Text.Contains($t.Rel) -or $f.Text.Contains('](') -or ($nameCheck -and $f.Text.Contains($tName)))) { continue }
+            if (-not ($f.Text.Contains($t.Rel) -or $f.Text.Contains('](') -or ($nameCheck -and $f.Text.Contains($tName)) -or ($date -and $f.Text.Contains($date)))) { continue }
             # Посилання всередині видалюваного зникнуть разом із ним.
             $inside = $false
             foreach ($x in $norm) {
@@ -1201,7 +1210,7 @@ function Get-DocRefs {
             if ($inside) { continue }
             $lines = $f.Text.Split([char]10)
             for ($i = 0; $i -lt $lines.Length; $i++) {
-                $how = Get-DocLineRefKind -Line $lines[$i] -Rel $f.Rel -Target $t.Rel -IsDir $t.IsDir
+                $how = Get-DocLineRefKind -Line $lines[$i] -Rel $f.Rel -Target $t.Rel -IsDir $t.IsDir -Date $date
                 if ($how) { $hits.Add("  $($f.Rel):$($i + 1) [$(Get-DocKind -Rel $f.Rel), $how] $(Format-DocClip -Line $lines[$i])") }
             }
         }
@@ -1271,6 +1280,10 @@ $script:CodeLabels = @(
     , @('stage', [regex]::new($script:NbL + '[Ее]тап\p{L}* [0-9]|' + $script:NbL + '[Ss]tage [0-9]', $script:Ci))
     , @('task', [regex]::new($script:NbL + '[Tt]ask [0-9]|' + $script:NbL + '[Зз]адач\p{L}* [0-9]', $script:Ci))
     , @('PR', [regex]::new('\bPR #[0-9]', $script:Ci))
+    # Мітки блоку (#70): «блок B5», «рішення 3 плану B3», «сесії C2». Код блоку — велика латиниця й цифра.
+    , @('block', [regex]::new($script:NbL + '(?:[Бб]лок\p{L}*|[Bb]lock) [A-Z][A-Z0-9]*[0-9]', $script:Ci))
+    , @('decision', [regex]::new($script:NbL + '[Рр]ішенн\p{L}* [0-9]', $script:Ci))
+    , @('session', [regex]::new($script:NbL + '[Сс]есі\p{L}* [A-Z][A-Z0-9]*[0-9]', $script:Ci))
 )
 # Фазова нарація в доках: доки тримають стан, історія — у git.
 $script:DocNarration = @(
@@ -1288,6 +1301,21 @@ $script:DocNarration = @(
 function New-DocUserRegex {
     param([string]$Pattern, [string]$Flag)
     if ([string]::IsNullOrEmpty($Pattern)) { return $null }
+    # Кома поза `{…}` і `[…]` ділить перелік на альтернативи: `B1,B3` ≡ `B1|B3`. Квантифікатор `{2,3}`
+    # і клас `[a,b]` лишаються як є.
+    $sb = [System.Text.StringBuilder]::new()
+    $brace = 0; $class = $false; $esc = $false
+    foreach ($ch in $Pattern.ToCharArray()) {
+        if ($esc) { $esc = $false; [void]$sb.Append($ch); continue }
+        if ($ch -eq '\') { $esc = $true }
+        elseif ($class) { if ($ch -eq ']') { $class = $false } }
+        elseif ($ch -eq '[') { $class = $true }
+        elseif ($ch -eq '{') { $brace++ }
+        elseif ($ch -eq '}' -and $brace -gt 0) { $brace-- }
+        elseif ($ch -eq ',' -and $brace -eq 0) { [void]$sb.Append('|'); continue }
+        [void]$sb.Append($ch)
+    }
+    $Pattern = $sb.ToString()
     try { return [regex]::new($Pattern, $script:Ci) } catch {
         throw (New-DocException 'usage' "некоректний regex для ${Flag}: $($_.Exception.Message)")
     }
@@ -1348,6 +1376,8 @@ function Get-DocHistory {
                     foreach ($w in $domain) { if ($low.Contains($w)) { $isDomain = $true; break } }
                     if (-not $isDomain -and -not $tags.Contains($rule[0])) { $tags.Add($rule[0]) }
                 }
+                # Збіг із -Only сам є міткою: мітки блоку (`KD-4`, голий `B3`) не мусять збігатися з вбудованими.
+                if ($rxOnly -and $tags.Count -eq 0) { $tags.Add('only') }
                 if ($tags.Count -gt 0) { $hits.Add("$($f.Rel):$($i + 1) [$($tags -join ', ')] $(Format-DocClip -Line $line)") }
             }
         }

@@ -205,6 +205,69 @@ Describe 'doc — запобіжники' {
         }
     }
 
+    Context 'refs і history: мітки спеки й блоку (#70)' {
+        BeforeAll {
+            $kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit-labels')
+            $script:kitRootL = Split-Path (Split-Path $kit -Parent) -Parent
+            $script:repoL = Join-Path $TestDrive 'repo-labels'
+            foreach ($d in 'docs/specs', 'src', '.agents') { New-Item -ItemType Directory -Path (Join-Path $repoL $d) -Force | Out-Null }
+            git -C $repoL init -q 2>$null
+            [System.IO.File]::WriteAllText((Join-Path $repoL '.agents/kit.profile.json'), '{ "docs": { "docs": "docs" } }')
+            [System.IO.File]::WriteAllText((Join-Path $repoL 'docs/specs/2026-09-17-x.md'), "# Спека`n")
+            # Файл із міткою дати — без `](`: інакше префільтр refs пропустив би його не через мітку.
+            [System.IO.File]::WriteAllText((Join-Path $repoL 'docs/notes.md'), "# N`n`nдив. спека 2026-09-17 §4`nа також спека kit 2026-09-17 §4.4`nчужа спека 2026-10-01 §4`nспека a b 2026-09-17`n")
+            [System.IO.File]::WriteAllText((Join-Path $repoL 'src/a.ps1'), (@(
+                        '# B3 Task 1 тут'
+                        '# див. блок B5'
+                        '# рішення 3 плану B3'
+                        '# сесії C2'
+                        '// KD-4: тимчасово'
+                        '# B3: обхід'
+                        '# нічого цікавого'
+                    ) -join "`n") + "`n")
+
+            function script:Invoke-KitDocL {
+                param([string[]]$DocArgs)
+                Push-Location $repoL
+                try {
+                    $out = & pwsh -NoProfile -File (Join-Path $kitRootL 'tools/kit.ps1') doc @DocArgs 2>&1 | ForEach-Object { [string]$_ }
+                    [pscustomobject]@{ Code = $LASTEXITCODE; Out = ($out -join "`n") }
+                } finally { Pop-Location }
+            }
+        }
+
+        It 'refs: «спека ДАТА» і «спека kit ДАТА» дають label; чужа дата й два слова між — ні' {
+            $r = Invoke-KitDocL -DocArgs @('refs', 'docs/specs/2026-09-17-x.md')
+            $r.Out | Should -Match '(?m)^  docs/notes\.md:3 \[doc, label\] ' -Because $r.Out
+            $r.Out | Should -Match '(?m)^  docs/notes\.md:4 \[doc, label\] ' -Because $r.Out
+            $r.Out | Should -Not -Match 'notes\.md:5' -Because $r.Out
+            $r.Out | Should -Not -Match 'notes\.md:6' -Because $r.Out
+            $r.Out | Should -Match 'посилань: 2' -Because $r.Out
+        }
+
+        It 'history -Code: блок, рішення, сесія й «БЛОК Task N» ловляться без -Only' {
+            $r = Invoke-KitDocL -DocArgs @('history', '-Code')
+            foreach ($n in 1, 2, 3, 4) { $r.Out | Should -Match "(?m)^src/a\.ps1:$n \[" -Because $r.Out }
+            $r.Out | Should -Match '(?m)^src/a\.ps1:2 \[block\]' -Because $r.Out
+            $r.Out | Should -Match '(?m)^src/a\.ps1:3 \[.*decision' -Because $r.Out
+            $r.Out | Should -Match '(?m)^src/a\.ps1:4 \[session\]' -Because $r.Out
+            $r.Out | Should -Not -Match 'a\.ps1:7' -Because $r.Out
+        }
+
+        It 'history -Code -Only ''B3,KD-'': кома — альтернатива, збіг -Only сам мітка (KD-4 і голий B3)' {
+            $r = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', 'B3,KD-')
+            $r.Out | Should -Match '(?m)^src/a\.ps1:1 \[task\]' -Because $r.Out
+            $r.Out | Should -Match '(?m)^src/a\.ps1:5 \[only\]' -Because $r.Out
+            $r.Out | Should -Match '(?m)^src/a\.ps1:6 \[only\]' -Because $r.Out
+            $r.Out | Should -Not -Match 'a\.ps1:2 ' -Because $r.Out
+            # Контроль: без коми (буквальний рядок «B3,KD-») збігів немає.
+            $alt = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', 'B3,KD-{1}')
+            $alt.Out | Should -Match 'a\.ps1:6' -Because 'кома поза {…} ділить'
+            $q = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', 'B{1,2}3')
+            $q.Out | Should -Match '(?m)^src/a.ps1:6 ' -Because 'кома всередині {…} лишається квантифікатором'
+        }
+    }
+
     It 'anchors: збій git (репозиторій без жодного коміту) — шлях без розширення битий, а не «не перевірено»' {
         $kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit-nocommit')
         $kitRoot = Split-Path (Split-Path $kit -Parent) -Parent
