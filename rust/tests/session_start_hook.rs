@@ -258,3 +258,112 @@ fn descendant_surviving_a_normal_exit_does_not_hold_the_hook_output() {
         "контроль: онук пережив кінець читання — інакше швидкий EOF нічого не доводить"
     );
 }
+
+// ---- Рядок оновлення проєкту (стан версії, спека фази 4 §5.1.4) ----
+
+const LOG_ENTRY: &str = "## 1.1.0 — 2026-01-02\n\n### Що змінилось\n\n- зміна\n\n### Чекліст оновлення проєкту\n\n- [ ] зроби крок\n\n## 1.0.0 — 2026-01-01\n\n### Що змінилось\n\n- зміна\n\n### Чекліст оновлення проєкту\n\nНічого робити не треба.\n";
+
+/// Плагін версії 1.1.0 з журналом (кеш плагіна поряд із `bin/kit.exe`).
+fn plugin_files(s: &Setup, changelog: &str) {
+    let plugin = s.tmp.0.join("plugin");
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin").join("plugin.json"),
+        r#"{"name":"v8storagekit","version":"1.1.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(plugin.join("CHANGELOG.md"), changelog).unwrap();
+}
+
+fn profile(s: &Setup, body: &str) {
+    let dir = s.repo.join(".agents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("kit.profile.json"), body).unwrap();
+}
+
+#[test]
+fn profile_without_version_in_a_manifest_repo_gives_the_no_version_line() {
+    let s = setup("hint-no-version");
+    plugin_files(&s, LOG_ENTRY);
+    profile(&s, "{}");
+    let r = run_hook(&s, None);
+    assert!(
+        r.context
+            .contains("v8storagekit.version у профілі немає — онбординг не завершено"),
+        "{}",
+        r.context
+    );
+}
+
+#[test]
+fn manifest_kit_version_below_the_plugin_without_a_profile_gives_the_steps_line() {
+    let s = setup("hint-connected-before");
+    plugin_files(&s, LOG_ENTRY);
+    std::fs::write(
+        s.repo.join("v8storagekit.yaml"),
+        "version: 1\nproduct: P\nkitVersion: 1.0.0\nworkspaces: []\n",
+    )
+    .unwrap();
+    let r = run_hook(&s, None);
+    assert!(
+        r.context.contains(
+            "проєкт на 1.0.0, плагін 1.1.0; кроків оновлення: 1 — власник запускає онбординг процесу."
+        ),
+        "{}",
+        r.context
+    );
+}
+
+/// Контроль: `behind` за профілем — той самий рядок кроків.
+#[test]
+fn profile_version_below_the_plugin_gives_the_steps_line() {
+    let s = setup("hint-behind");
+    plugin_files(&s, LOG_ENTRY);
+    profile(&s, r#"{"v8storagekit":{"version":"1.0.0"}}"#);
+    let r = run_hook(&s, None);
+    assert!(
+        r.context
+            .contains("проєкт на 1.0.0, плагін 1.1.0; кроків оновлення: 1"),
+        "{}",
+        r.context
+    );
+}
+
+/// Контроль: `CHANGELOG.md` плагіна з проблемою — рядка оновлення немає (а не тихий підрахунок).
+#[test]
+fn broken_changelog_gives_no_update_line() {
+    let s = setup("hint-broken-log");
+    plugin_files(&s, "## 1.1.0 — 2026-01-02\n");
+    profile(&s, r#"{"v8storagekit":{"version":"1.0.0"}}"#);
+    let r = run_hook(&s, None);
+    assert!(!r.context.contains("кроків оновлення"), "{}", r.context);
+    assert!(
+        !r.context.contains("онбординг не завершено"),
+        "{}",
+        r.context
+    );
+}
+
+/// Контроль: профіль без версії в репозиторії без маніфесту — хук мовчить (нічого не друкує, код 0).
+#[test]
+fn profile_without_version_and_without_manifest_is_silent() {
+    let s = setup("hint-silent");
+    plugin_files(&s, LOG_ENTRY);
+    std::fs::remove_file(s.repo.join("v8storagekit.yaml")).unwrap();
+    profile(&s, "{}");
+    let out = Command::new(&s.exe)
+        .arg("session-start")
+        .current_dir(&s.tmp.0)
+        .env("CLAUDE_PROJECT_DIR", &s.repo)
+        .env("USERPROFILE", &s.home)
+        .env("HOME", &s.home)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}

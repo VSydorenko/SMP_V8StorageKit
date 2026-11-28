@@ -12,6 +12,8 @@
 // - маніфест у самій теці проєкту — контекст «Стан сховищ» і наприкінці блок правил;
 // - маніфест лише в предку — те саме з -RepoRoot <предок> плюс попередження: Уніка бачитиме лише теку
 //   сесії, а воркспейси лежать у корені репозиторію;
+// Рядок оновлення дає стан версії (`kit::version`, спека фази 4 §5.1.4): проєкт відстав, підключений до версій
+// раніше чи онбординг не завершено; `CHANGELOG.md` з проблемою рядка не дає.
 // - лише профіль з версією — контекст із самого блоку правил і рядка оновлення; session-check не запускається.
 //   Профіль, що не читається (не JSON або v8storagekit.version не x.y.z), без маніфесту дає тишу, а з маніфестом —
 //   звичайний контекст без рядка оновлення.
@@ -37,7 +39,6 @@
 // Перенесено з hooks/session-start.ps1 (PowerShell-хук до переносу на Rust); той, у свою чергу, — з agent-kit 0.9.1
 // hooks/session-rules.mjs (modified): блок правил і рядок оновлення.
 
-use kit::profile::{is_version, parse_version, strip_json_comments};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -69,11 +70,11 @@ pub fn run(plugin: &Path) -> Option<String> {
     let mut rules_block = String::new();
     if repo.is_some() || profile.marks_repo() {
         let rules = rules_text(plugin).unwrap_or_default();
-        let hint = match (&profile, &git_root) {
-            (Profile::Ok(version, _), Some(root)) => {
-                upgrade_hint(plugin, root, version).unwrap_or_default()
+        let hint = match &git_root {
+            Some(root) => {
+                upgrade_hint(plugin, root, repo.as_deref().unwrap_or(root)).unwrap_or_default()
             }
-            _ => String::new(),
+            None => String::new(),
         };
         rules_block = [rules, hint]
             .into_iter()
@@ -139,8 +140,8 @@ fn read_text(path: &Path) -> std::io::Result<String> {
 /// або v8storagekit.version не x.y.z (ADR-0020; чужий kit.version не Bad).
 enum Profile {
     None,
-    /// Версія проєкту (типово 0.1.0) і ознака, що вона задана в профілі (`ProjectVersion::Set`).
-    Ok(String, bool),
+    /// Ознака, що версія задана в профілі (`ProjectVersion::Set`).
+    Ok(bool),
     Bad,
 }
 
@@ -148,33 +149,18 @@ impl Profile {
     /// Профіль — ознака репозиторію v8storagekit лише коли в ньому задано версію (ADR-0020): профіль
     /// agent-kit без v8storagekit.version (і без kit.version ≥ 1.0.0) хука не вмикає.
     fn marks_repo(&self) -> bool {
-        matches!(self, Profile::Ok(_, true))
+        matches!(self, Profile::Ok(true))
     }
 }
 
 fn read_profile(git_root: &Path) -> Profile {
-    let file = git_root.join(".agents").join("kit.profile.json");
-    if !file.is_file() {
-        return Profile::None;
-    }
-    let Ok(text) = read_text(&file) else {
-        return Profile::Bad;
-    };
-    // Як ConvertFrom-Json PowerShell-хука («як було»): порожній файл — профіль без полів,
-    // коментарі `//` і `/* */` поза рядками дозволені. Решту його поблажливостей (одинарні лапки, ключі
-    // без лапок, кома в кінці) kit сам не пише — тут вони дають Bad.
-    let text = strip_json_comments(&text);
-    if text.trim().is_empty() {
-        return Profile::Ok("0.1.0".to_string(), false);
-    }
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Profile::Bad;
-    };
-    // Версія — за єдиним правилом profile::project_version (ADR-0020): v8storagekit.version, тимчасово kit.version ≥ 1.0.0.
-    match kit::profile::project_version(&json) {
-        kit::profile::ProjectVersion::Unset => Profile::Ok("0.1.0".to_string(), false),
-        kit::profile::ProjectVersion::Set(s) => Profile::Ok(s, true),
-        kit::profile::ProjectVersion::Bad => Profile::Bad,
+    // Версія — за єдиним правилом profile::project_version (ADR-0020), розбір — модуль version.
+    let p = kit::version::read_project_version(git_root);
+    match (p.source, p.version) {
+        (kit::version::Source::None, _) => Profile::None,
+        (kit::version::Source::Profile, Some(_)) => Profile::Ok(true),
+        (kit::version::Source::Default, Some(_)) => Profile::Ok(false),
+        _ => Profile::Bad,
     }
 }
 
@@ -192,111 +178,12 @@ fn rules_text(plugin: &Path) -> Option<String> {
     Some(body.trim().to_string())
 }
 
-/// Проєкт відстав від плагіна — один рядок із числом кроків чеклістів журналу. Нема що казати — None.
-fn upgrade_hint(plugin: &Path, git_root: &Path, project_version: &str) -> Option<String> {
-    let meta: serde_json::Value =
-        serde_json::from_str(&read_text(&plugin.join(".claude-plugin").join("plugin.json")).ok()?)
-            .ok()?;
-    let plugin_version = meta
-        .get("version")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    if !is_version(&plugin_version) {
-        return None;
-    }
-    // Корінь git проєкту — сам цей плагін: оновлювати нічого. Імена порівнюються без регістру, як -eq.
-    let root_json = git_root.join(".claude-plugin").join("plugin.json");
-    if root_json.is_file() {
-        let root_meta = read_text(&root_json)
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-        if let Some(root_meta) = root_meta {
-            let name = |v: &serde_json::Value| {
-                v.get("name")
-                    .and_then(|n| n.as_str())
-                    .map(str::to_lowercase)
-            };
-            if name(&root_meta) == name(&meta) {
-                return None;
-            }
-        }
-    }
-    let changelog = read_text(&plugin.join("CHANGELOG.md")).ok()?;
-    let from = parse_version(project_version)?;
-    let to = parse_version(&plugin_version)?;
-    if from >= to {
-        return None;
-    }
-    let mut steps = 0;
-    let mut in_range = false;
-    let mut in_checklist = false;
-    for line in changelog.lines() {
-        if let Some(v) = version_heading(line) {
-            let v = parse_version(v)?;
-            in_range = v > from && v <= to;
-            in_checklist = false;
-        } else if is_heading(line) {
-            in_checklist = in_range && checklist_heading(line);
-        } else if in_checklist && is_checklist_item(line) {
-            steps += 1;
-        }
-    }
-    Some(format!(
-        "v8storagekit: проєкт на {project_version}, плагін {plugin_version}; кроків оновлення: {steps} — власник запускає онбординг процесу."
-    ))
-}
-
-/// `^##\s+(\d+\.\d+\.\d+)\b` — версія з заголовка запису журналу.
-fn version_heading(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix("##")?;
-    let ver = rest.trim_start();
-    if ver.len() == rest.len() {
-        return None;
-    }
-    let mut end = 0;
-    for part in 0..3 {
-        let digits = ver[end..].bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            return None;
-        }
-        end += digits;
-        if part < 2 {
-            if ver[end..].starts_with('.') {
-                end += 1;
-            } else {
-                return None;
-            }
-        }
-    }
-    match ver[end..].chars().next() {
-        Some(c) if c.is_alphanumeric() || c == '_' => None,
-        _ => Some(&ver[..end]),
-    }
-}
-
-/// `^#{1,3}\s` — заголовок першого–третього рівня.
-fn is_heading(line: &str) -> bool {
-    let hashes = line.bytes().take_while(|b| *b == b'#').count();
-    (1..=3).contains(&hashes)
-        && line[hashes..]
-            .chars()
-            .next()
-            .is_some_and(char::is_whitespace)
-}
-
-/// `^###\s+Чекліст оновлення проєкту`.
-fn checklist_heading(line: &str) -> bool {
-    line.strip_prefix("###")
-        .filter(|rest| rest.starts_with(char::is_whitespace))
-        .is_some_and(|rest| rest.trim_start().starts_with("Чекліст оновлення проєкту"))
-}
-
-/// `^- \[[ xX]\] `.
-fn is_checklist_item(line: &str) -> bool {
-    ["- [ ] ", "- [x] ", "- [X] "]
-        .iter()
-        .any(|p| line.starts_with(p))
+/// Рядок оновлення проєкту за станом версії (модуль `version`, спека фази 4 §5.1.4): відстав — кроки журналу,
+/// онбординг не завершено — нагадування, решта (зокрема `CHANGELOG.md` з проблемою) — нічого.
+fn upgrade_hint(plugin: &Path, profile_root: &Path, manifest_root: &Path) -> Option<String> {
+    kit::version::version_state(profile_root, manifest_root, plugin)
+        .ok()?
+        .hook_line()
 }
 
 /// Контекст «Стан сховищ»: session-check зі стелею часу, попередження про предка, вказівка на скіл,

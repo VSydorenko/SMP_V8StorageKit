@@ -22,6 +22,7 @@ pub mod session_hook;
 pub mod storage_branch;
 pub mod supply;
 pub mod unica;
+pub mod version;
 
 /// Хук паніки всього `kit.exe` (ADR-0014, ADR-0021 п. 5): невиловлена паніка друкує сталий текст без payload і місця.
 /// Повідомлення паніки цитує дані (зріз рядка не на межі символу друкує сам рядок), а хук вклеює stderr у
