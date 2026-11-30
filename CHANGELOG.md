@@ -26,6 +26,25 @@
 - Кожна зміна, яку мають побачити споживачі (`skills/`, `agents/`, `hooks/`, `tools/`, `bin/`,
   `.claude-plugin/`), піднімає версію в `plugin.json` і додає запис сюди.
 
+## 2.0.10 — 2026-11-30
+
+### Що змінилось
+
+Модель наборів воркспейсу (#152, спека `docs/superpowers/specs/2026-11-27-workspace-sets-design.md` §5.1, ADR-0022).
+
+- Маніфест: джерело приймає `enabled: false` з обов'язковим `reason:` (вимкнене джерело) і `truth: derived` (похідний набір — дерево готує скрипт проєкту, гітігноровано). `reason` без `enabled: false`, `enabled: false` без `reason`, рядок `"false"` замість булевого — помилка розбору (Rust і PowerShell однаково).
+- Префлайт пропускає вимкнене джерело (його source-set не потрібен) і не віддає його командам; ключ невимкненого джерела без source-set лишається помилкою. `-Source <вимкнене>` — зупинка «джерело '<ключ>' вимкнене в маніфесті: "<reason>"».
+- `check`: `[i] source-disabled`; `error disabled-source-has-set` — source-set вимкненого джерела оголошено у `v8project.yaml` (без регістру); `warn source-set-path-missing` — набір без теки (Уніка відмовляє такий воркспейс) з рецептом за `truth`; похідний набір — під стражем `.gitignore`, без `undeclared-source` і стражів дерев у git; `unique-keys` рахує й вимкнені джерела `storage`.
+- `session-check`: рядок `вимкнено: <ключ> — причина з маніфесту: "<reason>"` для вимкненого джерела `storage` (сховище не читається, код виходу не змінюється, `-AsJson` той самий). Ключ і `reason` у виводі й контексті хука санітизовано: один рядок, `<`/`>`/`"` екрановано, `reason` — до 200 символів.
+- `provision`: у воркспейсі з набором поза джерелами (похідний, вимкненого джерела, незаявлений) кожен `push` — з явним `sourceSet` наборів-джерел; перетин `workPath` перевіряється з усіма source-set; похідний набір не рахується власником. `supply-marker` для похідного набору — зупинка.
+- `warn source-set-path-missing` видно й у `session-check` та контексті хука старту сесії — доки набору немає теки.
+- Тексти: шаблон маніфесту, онбординг (зокрема крок `-text` для доданого набору, #11), `storage-rules` (`references/reading-state.md`), `docs/storage-and-git.md`.
+
+### Чекліст оновлення проєкту
+
+- [ ] Джерело, закоментоване в `v8storagekit.yaml` чи `v8project.yaml` через відсутність сховища чи теки, — повернути в маніфест з `enabled: false` і `reason:`, а його source-set прибрати з `v8project.yaml` (ознака — `kit check` дає `disabled-source-has-set` чи `source-set-path-missing`).
+- [ ] Набір лише для збірки чи перевірки під `undeclared-source` — заявити в маніфесті з `truth: derived`, дерево — у `.gitignore` (ознака — `kit check` перестає давати `undeclared-source` і не дає `gitignore`).
+
 ## 2.0.9 — 2026-11-27
 
 ### Що змінилось
