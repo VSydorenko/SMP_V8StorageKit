@@ -14,13 +14,14 @@
 // маніфесту: "<reason>"` після рядків сигналів (і тоді, коли сигнали заблоковані помилкою `check`): без нього
 // вимкнене дзеркало зникло б зі «Стану сховищ» безслідно. Сховище такого джерела не читається (його немає серед
 // джерел контексту), код виходу воно не змінює. `reason` — уже санітизований префлайтом (`sanitize_reason`, у
-// лапках): контекст хука агент читає як настанову kit, тож сирий текст причини сюди не потрапляє.
+// лапках): контекст хука агент читає як настанову kit, тож сирий текст причини сюди не потрапляє. Ключ вимкненого
+// джерела — теж вільний текст (префлайт не звіряє його навіть із source-set): він іде через `sanitize_inline`.
 
 use super::activity::{PendingReading, start_reading};
 use super::signal::{Computed, SourceInput, compute};
 use crate::check::{self, MACHINE_STATE_CHECKS};
 use crate::config::yaml::eq_ci;
-use crate::config::{Context, DisabledSource, Level, Truth, select_sources};
+use crate::config::{Context, DisabledSource, Level, Truth, sanitize_inline, select_sources};
 use std::io::Write;
 
 /// Параметри виклику.
@@ -66,9 +67,13 @@ fn disabled_storage<'a>(ctx: &'a Context, opts: &check::Options) -> Vec<&'a Disa
         .collect()
 }
 
-/// Рядок вимкненого джерела; `reason` друкується як є — він уже санітизований і в лапках.
+/// Рядок вимкненого джерела: ключ — через `sanitize_inline`, `reason` — як є (уже санітизований і в лапках).
 fn disabled_line(d: &DisabledSource) -> String {
-    format!("вимкнено: {} — причина з маніфесту: {}", d.key, d.reason)
+    format!(
+        "вимкнено: {} — причина з маніфесту: {}",
+        sanitize_inline(&d.key),
+        d.reason
+    )
 }
 
 /// Виконує команду: друкує в `out`, повертає код виходу. `Err` — лише помилка виклику (код 2).

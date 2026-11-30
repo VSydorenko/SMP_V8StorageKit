@@ -37,7 +37,7 @@ pub use preflight::{
     agent_base_collisions, agent_base_missing_message, dev_base_overlaps,
     local_has_dev_infobase_line, preflight, select_sources, workspace_needs_agent_base,
 };
-pub use reason::sanitize_reason;
+pub use reason::{sanitize_inline, sanitize_reason};
 
 use std::fmt;
 
