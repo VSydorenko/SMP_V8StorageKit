@@ -59,7 +59,7 @@
 | 4 | Санітизація `reason` — функція Rust у модулі `config` (поруч із розбором маніфесту) і її PowerShell-копія в `tools/lib/Manifest.psm1`: згортання переводів рядка й керівних символів у пробіл, екранування `<`/`>`, стеля 200 символів за межею символу, лапки. Визначає обидві задача 2, бо там її вперше вживає зупинка `-Source`; далі кличуть `check` і `session-check`. Паритет копії: `config-preflight` друкує в `disabled_sources` уже санітизований `reason`, а PowerShell-контекст — так само, тож `ConfigParity` порівнює результат санітизації; випадок з багаторядковим `reason` і `<`/`>` — у `ConfigParityCases.ps1`. | §5.1.3а — стеля конкретизована (200) |
 | 5 | `disabled-source-has-set` і `source-set-path-missing` — у `rust/src/check/workspaces.rs` поруч з `undeclared_sources` (той самий обхід source-set); `source-disabled` — там само. | немає |
 | 6 | Похідний набір у `check/sources.rs`: гілка `vendor_tree` діє для `Vendor` і `Derived`; решта стражів за `truth` — лише для `Storage`/`Dump`/`Git`. Текст `vendor_tree` називає `truth` джерела, а не «vendor». | немає |
-| 7 | `session-check`: рядок `вимкнено: <ключ> — причина з маніфесту: "<reason>"` у тексті виводу в розділі стану сховищ; у JSON — масив `Disabled` (воркспейс, ключ, санітизований `reason`). Код виходу не змінюється. | немає |
+| 7 | `session-check`: рядок `вимкнено: <ключ> — причина з маніфесту: "<reason>"` у тексті виводу в розділі стану сховищ. JSON (`-AsJson`) не змінюється — лишається масивом сигналів (контракт `SessionCheck.Findings`; споживачів JSON поза тестами немає; рішення архітектора 2026-11-30 на розвилці задачі 4). Код виходу не змінюється. | немає |
 | 8 | `provision`: «набори поза джерелами контексту» = source-set `v8project.yaml` мінус ключі джерел контексту (без регістру). `$pushSets` (`tools/commands/provision.psm1`, зараз будується лише за основи `vendor`) будується й тоді, коли цей перелік непорожній: ключі джерел контексту без `vendor` і `derived`, `CONFIGURATION` першим. `Get-KitProvisionSteps`, гілка `file-empty`, зараз ігнорує `$PushSets` і друкує голий `push {}` — за ненульового `$PushSets` друкує `push` на кожен набір без `force` (як нинішній `push {}`); інші гілки — наявний `$pushStep` з `force`. Перетин `workPath` — по всіх source-set `v8project.yaml`. | немає |
 | 9 | Версія — наступний вільний patch лінії 2.0 на момент злиття (блок D теж бампає; хто зливає другим — перебазується). | немає |
 | 10 | Задача 0 правит у спеці рядок `Issue: #133` на `Issue: #154` (issue спеки, заведений `track` після злиття). | шапка спеки |
@@ -68,7 +68,7 @@
 
 Блок B2 (#153) бере від B1 лише чергу на `bin/kit.exe`. Нові контракти для споживачів: поля `enabled`, `reason`, значення
 `truth: derived` (`v8storagekit.yaml`); знахідки `source-disabled`, `disabled-source-has-set`, `source-set-path-missing`
-(вивід `check`); рядок і масив `Disabled` (`session-check`); поле `disabled_sources` (`config-preflight`, внутрішній
+(вивід `check`); рядок вимкненого джерела (`session-check`, лише текст); поле `disabled_sources` (`config-preflight`, внутрішній
 контракт паритету).
 
 ## Інваріанти безпеки
@@ -108,7 +108,7 @@
 | 1 | Розбір маніфесту: `enabled`/`reason`, `truth: derived` (Rust і PowerShell) | 0 | risky | парсер у двох мовах, запобіжник одруку |
 | 2 | Префлайт: вимкнені джерела, зупинка `-Source`, санітизація `reason` (Rust і PowerShell), паритет | 1 | risky | межа довіри: вільний текст у вивід і контекст хука |
 | 3 | `check`: три знахідки, стражі похідного набору | 2 | risky | гейт: правило `error` і стражі `.gitignore` |
-| 4 | `session-check`: рядок і масив `Disabled` | 3 | risky | вільний текст у контекст хука кожної сесії |
+| 4 | `session-check`: рядок вимкненого джерела | 3 | risky | вільний текст у контекст хука кожної сесії |
 | 5 | `provision` і `supply-marker` | 2 | standard | кроки Уніки, без запису в базу kit-ом |
 | 6 | Тексти: шаблон маніфесту, онбординг (#11), `storage-rules`, `storage-and-git` | 3, 4, 5 | trivial | документи |
 | 7 | Збірка `kit.exe` (CI), версія, журнал, `-Full`, рев'ю | 1–6 | standard | механічні кроки за `CLAUDE.md` |
@@ -173,7 +173,7 @@ source-set — зупинка, як зараз; `-Source <вимкнене>` —
 **`session-check`.** Файли: `rust/src/session_check/command.rs` (чи `signal.rs` — за звіркою задачі 0), тести Rust і
 `tools/tests/SessionCheck.Signals.Tests.ps1`, `tools/tests/SessionStartHook.Tests.ps1`. Спека §5.1.3а, рішення 7.
 
-**Done-when:** вимкнене `storage`-джерело — рядок у тексті й елемент `Disabled` у JSON; сховище не читається (проби немає);
+**Done-when:** вимкнене `storage`-джерело — рядок у тексті, `-AsJson` — той самий масив сигналів; сховище не читається (проби немає);
 код виходу той самий, що без джерела; хук старту сесії несе рядок у контексті. Інваріант 5.
 
 **Перевірка:** `cargo test`; `-Only SessionCheck.Signals,SessionCheck.Codes,SessionStartHook`.
