@@ -206,9 +206,9 @@ fn sorted_unique(mut items: Vec<String>) -> Vec<String> {
 }
 
 /// Імена `-Workspace`/`-Source` звіряються з самим маніфестом, а не з розв'язаним контекстом
-/// (воркспейс із помилкою конфігу в нього не потрапляє). Тексти — ті самі, що в `select_sources`; вимкнене джерело
-/// маніфест містить, тож `-Source <його ключ>` — зупинка з санітизованою причиною (`selected_sources` помилку
-/// `select_sources` ковтає).
+/// (воркспейс із помилкою конфігу в нього не потрапляє). Тексти — ті самі, що в `select_sources`: перелік «Є: …» —
+/// без вимкнених джерел (серед джерел контексту їх немає); вимкнене джерело маніфест містить, тож `-Source <його
+/// ключ>` — зупинка з санітизованою причиною (`selected_sources` помилку `select_sources` ковтає).
 fn validate_names(manifest: &Manifest, opts: &Options) -> Result<(), UsageError> {
     let workspace = opts.workspace.as_deref().filter(|w| !w.is_empty());
     let mut workspaces: Vec<_> = manifest.workspaces.iter().collect();
@@ -244,7 +244,12 @@ fn validate_names(manifest: &Manifest, opts: &Options) -> Result<(), UsageError>
             let keys = sorted_unique(
                 workspaces
                     .iter()
-                    .flat_map(|w| w.sources.iter().map(|x| x.key.clone()))
+                    .flat_map(|w| {
+                        w.sources
+                            .iter()
+                            .filter(|x| x.enabled)
+                            .map(|x| x.key.clone())
+                    })
                     .collect(),
             );
             return Err(UsageError(format!(

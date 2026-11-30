@@ -350,6 +350,33 @@ fn names_outside_the_manifest_are_usage_errors_code_2() {
     assert!(run_check(&h.root, &o).is_ok());
 }
 
+// Перелік «Є: …» у `check` — ті самі ключі, що в `select_sources`: без вимкнених джерел (їх немає серед джерел
+// контексту). `-Source <вимкнене>` — зупинка з санітизованою причиною, код 2.
+#[test]
+fn unknown_source_list_omits_disabled_keys_and_disabled_source_stops() {
+    let tmp = TempDir::new("names-disabled");
+    let root = tmp.0.join("repo");
+    init_repo(&root, "main", true);
+    write_workspace(&root, "a", &["cf"]);
+    write_manifest(&root, None, &[("a", &[("cf", "storage")])]);
+    std::fs::write(
+        root.join("v8storagekit.yaml"),
+        "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\st' } }\n      Off: { truth: git, enabled: false, reason: \"нема\\n<b>\" }\n",
+    )
+    .unwrap();
+    let (registry, _) = install_unica(&tmp, "user", None, "0.16.0", "0.18.1");
+    let mut o = opts(&registry);
+    o.source = Some("zzz".into());
+    let e = run_check(&root, &o).unwrap_err();
+    assert_eq!(e.to_string(), "Джерела 'zzz' немає у маніфесті. Є: cf.");
+    o.source = Some("off".into());
+    let e = run_check(&root, &o).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "джерело 'Off' вимкнене в маніфесті: \"нема &lt;b&gt;\""
+    );
+}
+
 #[test]
 fn ambiguous_key_without_workspace_is_usage_error() {
     let tmp = TempDir::new("ambig");
@@ -721,6 +748,46 @@ fn unique_keys_is_case_insensitive_and_ignores_the_selection() {
         "Ключ 'Cf' з truth: storage повторюється у воркспейсах a, b — гілка storage/Cf була б спільною. Перейменуйте source-set в одному з них."
     );
     assert_eq!(r.code, 1);
+}
+
+// План B1, рішення 2: вимкнене джерело `truth: storage` теж займає ключ — гілка storage/<ключ> стане спільною,
+// щойно позначку знімуть. Вимкнене джерело іншого `truth` ключа не займає.
+#[test]
+fn unique_keys_counts_a_disabled_storage_source() {
+    let tmp = TempDir::new("unique-disabled");
+    let root = tmp.0.join("repo");
+    init_repo(&root, "main", true);
+    write_workspace(&root, "a", &["cf"]);
+    write_workspace(&root, "b", &["x"]);
+    write_manifest(
+        &root,
+        None,
+        &[("a", &[("cf", "storage")]), ("b", &[("x", "storage")])],
+    );
+    let (registry, _) = install_unica(&tmp, "user", None, "0.16.0", "0.18.1");
+    let manifest = |off_truth: &str| {
+        let off = if off_truth == "storage" {
+            "{ truth: storage, storage: { path: 'C:\\st' }, enabled: false, reason: r }"
+        } else {
+            "{ truth: git, enabled: false, reason: r }"
+        };
+        format!(
+            "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: {{ truth: storage, storage: {{ path: 'C:\\st' }} }}\n  - path: b\n    sources:\n      x: {{ truth: storage, storage: {{ path: 'C:\\st' }} }}\n      CF: {off}\n"
+        )
+    };
+    std::fs::write(root.join("v8storagekit.yaml"), manifest("storage")).unwrap();
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    let f = by(&r, "unique-keys");
+    assert_eq!(f.len(), 1, "{:?}", r.findings);
+    assert_eq!(f[0].level, Level::Error);
+    assert_eq!(
+        f[0].message,
+        "Ключ 'cf' з truth: storage повторюється у воркспейсах a, b — гілка storage/cf була б спільною. Перейменуйте source-set в одному з них."
+    );
+    // Контроль: вимкнене джерело `truth: git` з тим самим ключем знахідки не дає.
+    std::fs::write(root.join("v8storagekit.yaml"), manifest("git")).unwrap();
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    assert!(by(&r, "unique-keys").is_empty(), "{:?}", r.findings);
 }
 
 #[test]

@@ -82,7 +82,7 @@ function ConvertTo-KitSafeReason {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Reason)
-    $flat = [regex]::Replace($Reason, '[\p{Cc}  ]', ' ')
+    $flat = [regex]::Replace($Reason, '[\p{Cc}\u2028\u2029]', ' ')
     $flat = [regex]::Replace($flat, ' {2,}', ' ').Trim(' ')
     $escaped = $flat.Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;')
     $runes = @($escaped.EnumerateRunes())
