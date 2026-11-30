@@ -291,6 +291,23 @@ Describe 'doc — запобіжники' {
             & $m 'B5,,KD-' 'KD-4' | Should -BeTrue
             & $m 'B5,,KD-' 'нічого' | Should -BeFalse -Because 'порожня альтернатива не збігається з усім'
         }
+
+        It 'пробіли навколо елементів: ''B3, KD-'' знаходить KD-4 на початку рядка, ''B3, '' і '' , '' — без хибних збігів, шаблон без коми дослівний' {
+            $m = {
+                param($pat, $text)
+                & (Get-Module KitDoc) { param($p, $t) (New-DocUserRegex -Pattern $p -Flag '-Only').IsMatch($t) } $pat $text
+            }
+            & $m 'B3, KD-' 'KD-4: x' | Should -BeTrue -Because 'провідний пробіл елемента обрізається'
+            & $m 'B3, ' 'без збігу' | Should -BeFalse -Because 'елемент із самих пробілів відкидається'
+            & $m 'B3 Task' 'B3 Task 1' | Should -BeTrue
+            & $m 'B3 Task' 'B3Task' | Should -BeFalse -Because 'без коми пробіл у шаблоні значущий'
+            $r = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', 'B3, KD-')
+            $r.Out | Should -Match '(?m)^src/a\.ps1:5 \[only\]' -Because $r.Out
+            $ign = Invoke-KitDocL -DocArgs @('history', '-Code', '-Ignore', 'B3, ')
+            $ign.Out | Should -Match '(?m)^src/a\.ps1:2 ' -Because 'пробіл-елемент не ховає рядки з пробілом'
+            $none = Invoke-KitDocL -DocArgs @('history', '-Code', '-Only', ' , ')
+            $none.Code | Should -Be 2 -Because $none.Out
+        }
     }
 
     It 'anchors: збій git (репозиторій без жодного коміту) — шлях без розширення битий, а не «не перевірено»' {

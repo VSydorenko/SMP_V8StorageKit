@@ -1301,9 +1301,11 @@ $script:DocNarration = @(
 function New-DocUserRegex {
     param([string]$Pattern, [string]$Flag)
     if ([string]::IsNullOrEmpty($Pattern)) { return $null }
-    # Кома поза `{…}` і `[…]` ділить перелік на альтернативи: `B1,B3` ≡ `B1|B3`. Квантифікатор `{2,3}`
-    # клас `[a,b]` і екранована `\,` лишаються як є. Порожні елементи (`B3,`, `a,,b`) відкидаються: порожня
-    # альтернатива збігається з будь-яким рядком. Перелік без жодного елемента — помилка виклику.
+    # Кома поза `{…}` і `[…]` ділить перелік на альтернативи: `B1,B3` ≡ `B1|B3`. Квантифікатор `{2,3}`,
+    # клас `[a,b]` і екранована кома лишаються як є. Кожен елемент обрізається (Trim), порожній після обрізання
+    # відкидається: порожня альтернатива збігається з будь-яким рядком. Перелік без жодного елемента — помилка
+    # виклику. Шаблон без коми поза `{…}`/`[…]` лишається дослівно: пробіли в regex можуть бути значущими.
+    $split = $false
     $items = [System.Collections.Generic.List[string]]::new()
     $sb = [System.Text.StringBuilder]::new()
     $brace = 0; $class = $false; $esc = $false
@@ -1315,15 +1317,18 @@ function New-DocUserRegex {
         elseif ($ch -eq '{') { $brace++ }
         elseif ($ch -eq '}' -and $brace -gt 0) { $brace-- }
         elseif ($ch -eq ',' -and $brace -eq 0) {
-            if ($sb.Length -gt 0) { $items.Add($sb.ToString()) }
+            $split = $true
+            $t = $sb.ToString().Trim()
+            if ($t.Length -gt 0) { $items.Add($t) }
             [void]$sb.Clear()
             continue
         }
         [void]$sb.Append($ch)
     }
-    if ($sb.Length -gt 0) { $items.Add($sb.ToString()) }
-    if ($items.Count -eq 0) { throw (New-DocException 'usage' "порожній перелік для ${Flag}: жодного елемента між комами") }
-    $Pattern = $items -join '|'
+    $t = $sb.ToString().Trim()
+    if ($t.Length -gt 0) { $items.Add($t) }
+    if ($split -and $items.Count -eq 0) { throw (New-DocException 'usage' "порожній перелік для ${Flag}: жодного елемента між комами") }
+    if ($split) { $Pattern = $items -join '|' }
     try { return [regex]::new($Pattern, $script:Ci) } catch {
         throw (New-DocException 'usage' "некоректний regex для ${Flag}: $($_.Exception.Message)")
     }
