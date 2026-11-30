@@ -70,9 +70,11 @@ function script:Get-ConfigParityCases {
     $pEx = [System.IO.File]::ReadAllText((Join-Path $script:TemplatesDir 'v8project.yaml.example'))
     $simple = "version: 1`nproduct: Fake`nworkspaces:`n  - path: Alpha_SMB`n    sources:`n      base: { truth: vendor, dump: { from: devUNF } }`n      'ІмʼяРозширення': { truth: git }`n"
     Add-Case 'templates/v8storagekit.yaml.example як є (плейсхолдери — воркспейс не існує)' @{ Manifest = $mEx } @() @{ Good = $false }
-    $mFilled = $mEx.Replace('<Воркспейс_UA>', 'Alpha_UA').Replace('<ІмʼяРозширення>', 'ExtName').Replace('<НазваПродукту>', 'Prod').Replace('<Сховище>', 'Stor')
+    # Вимкнене джерело зразка (<НовеРозширення>) source-set не має й не мусить мати (ADR-0022); похідний набір
+    # (<ПохіднийНабір>) — заявлене джерело, тож його набір у v8project.yaml є.
+    $mFilled = $mEx.Replace('<Воркспейс_UA>', 'Alpha_UA').Replace('<ІмʼяРозширення>', 'ExtName').Replace('<НазваПродукту>', 'Prod').Replace('<Сховище>', 'Stor').Replace('<НовеРозширення>', 'NewExt').Replace('<НовеСховище>', 'NewStor').Replace('<ПохіднийНабір>', 'Derived')
     $exWs = [ordered]@{
-        'Alpha_UA' = @{ Infobase = 'File=build/ib'; Sets = @(@{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src' }, (& $ext 'ExtName' 'cfe/src')) }
+        'Alpha_UA' = @{ Infobase = 'File=build/ib'; Sets = @(@{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src' }, (& $ext 'ExtName' 'cfe/src'), (& $ext 'Derived' 'build/core/src')) }
         'epf'      = @{ Sets = @(@{ Name = 'external-processors'; Type = 'EXTERNAL_DATA_PROCESSORS'; Path = 'src' }) }
     }
     Add-Case 'templates/v8storagekit.yaml.example з підставленими іменами' @{ Manifest = $mFilled; Workspaces = $exWs } @()
