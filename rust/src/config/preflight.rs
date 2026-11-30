@@ -26,6 +26,7 @@ use super::connection::{self, Connection, assert_secret_quote_free};
 use super::manifest::mask_storage_path;
 use super::manifest::{Manifest, ProductKind, read_manifest};
 use super::overlay::{Overlay, read_overlay};
+use super::reason::sanitize_reason;
 use super::v8project::{
     self, V8Project, config_problems, join_ps, read_local_infobase, read_v8project,
     resolve_agent_infobase,
@@ -110,6 +111,15 @@ pub struct Source {
     pub branch: Option<String>,
 }
 
+/// Вимкнене джерело маніфесту (`enabled: false`, §5.1.2): з source-set не звіряється й у джерела контексту не
+/// потрапляє. `reason` — уже санітизований (`sanitize_reason`, у лапках): сирий текст причини в контекст не йде.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisabledSource {
+    pub workspace: String,
+    pub key: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Workspace {
     pub path: String,
@@ -130,6 +140,8 @@ pub struct Context {
     pub label: Option<String>,
     pub main_branch: String,
     pub workspaces: Vec<Workspace>,
+    /// Вимкнені джерела розв'язаних воркспейсів у порядку маніфесту (`DisabledSources` у PowerShell).
+    pub disabled_sources: Vec<DisabledSource>,
     pub findings: Vec<Finding>,
     pub ok: bool,
 }
@@ -263,6 +275,7 @@ pub fn preflight(repo_root: &Path, mode: Mode) -> Result<Context, PreflightStop>
         label: None,
         main_branch: super::manifest::DEFAULT_MAIN_BRANCH.to_string(),
         workspaces: Vec::new(),
+        disabled_sources: Vec::new(),
         findings: Vec::new(),
         ok: true,
     };
@@ -320,6 +333,7 @@ pub fn preflight(repo_root: &Path, mode: Mode) -> Result<Context, PreflightStop>
     }
 
     let mut workspaces = Vec::new();
+    let mut disabled_sources = Vec::new();
     for ws in &manifest.workspaces {
         let ws_full = join_ps(&root, &ws.path);
         if !Path::new(&ws_full).is_dir() {
@@ -387,6 +401,16 @@ pub fn preflight(repo_root: &Path, mode: Mode) -> Result<Context, PreflightStop>
 
         let mut sources = Vec::new();
         for src in &ws.sources {
+            // Вимкнене джерело не звіряється з source-set: їх поєднання ловить `check`, а зупинка тут блокувала б
+            // усі джерела (§5.1.2). Невимкнене без source-set — помилка, як і було (ADR-0022 п. 3).
+            if !src.enabled {
+                disabled_sources.push(DisabledSource {
+                    workspace: ws.path.clone(),
+                    key: src.key.clone(),
+                    reason: sanitize_reason(src.reason.as_deref().unwrap_or_default()),
+                });
+                continue;
+            }
             let Some(set) = project
                 .source_sets
                 .iter()
@@ -459,6 +483,7 @@ pub fn preflight(repo_root: &Path, mode: Mode) -> Result<Context, PreflightStop>
         });
     }
     ctx.workspaces = workspaces;
+    ctx.disabled_sources = disabled_sources;
     ctx.manifest = Some(manifest);
     Ok(finish(ctx, run))
 }
@@ -489,12 +514,24 @@ pub fn select_sources<'a>(
     }
     let mut sources: Vec<&Source> = workspaces.iter().flat_map(|w| w.sources.iter()).collect();
     if let Some(s) = source.filter(|s| !s.is_empty()) {
-        let matched: Vec<&Source> = sources
-            .iter()
-            .copied()
-            .filter(|x| eq_ci(&x.key, s))
-            .collect();
-        if matched.is_empty() {
+        // Збіги ключа серед джерел контексту й вимкнених — у порядку воркспейсів: ключ, увімкнений в одному
+        // воркспейсі й вимкнений в іншому, без -Workspace неоднозначний так само, як два увімкнені.
+        let mut matched: Vec<&Source> = Vec::new();
+        let mut hits: Vec<(&str, Option<&DisabledSource>)> = Vec::new();
+        for w in &workspaces {
+            for x in w.sources.iter().filter(|x| eq_ci(&x.key, s)) {
+                matched.push(x);
+                hits.push((w.path.as_str(), None));
+            }
+            for d in ctx
+                .disabled_sources
+                .iter()
+                .filter(|d| d.workspace == w.path && eq_ci(&d.key, s))
+            {
+                hits.push((w.path.as_str(), Some(d)));
+            }
+        }
+        if hits.is_empty() {
             let scope = workspace
                 .map(|w| format!("у воркспейсі '{w}'"))
                 .unwrap_or_else(|| "у маніфесті".to_string());
@@ -504,12 +541,15 @@ pub fn select_sources<'a>(
                 keys.join(", ")
             ));
         }
-        if matched.len() > 1 {
-            let names: Vec<&str> = matched.iter().map(|x| x.workspace.as_str()).collect();
+        if hits.len() > 1 {
+            let names: Vec<&str> = hits.iter().map(|(w, _)| *w).collect();
             return Err(format!(
                 "Ключ '{s}' є у кількох воркспейсах: {} — уточніть -Workspace.",
                 names.join(", ")
             ));
+        }
+        if let Some((_, Some(d))) = hits.first() {
+            return Err(disabled_source_stop(&d.key, &d.reason));
         }
         sources = matched;
     }
@@ -517,6 +557,12 @@ pub fn select_sources<'a>(
         sources.retain(|x| truth.contains(&x.truth));
     }
     Ok(sources)
+}
+
+/// Зупинка `-Source <ключ вимкненого джерела>` (§5.1.2) — та сама в `select_sources` і `check` (`validate_names`).
+/// `safe_reason` — результат `sanitize_reason`.
+pub fn disabled_source_stop(key: &str, safe_reason: &str) -> String {
+    format!("джерело '{key}' вимкнене в маніфесті: {safe_reason}")
 }
 
 /// `Select-KitSources` для тексту `-Truth`: значення поза словником нічого не вибирають (`-contains`), а не
@@ -725,6 +771,7 @@ pub fn report_json(
             "mainBranch": ctx.main_branch,
             "ok": ctx.ok,
             "workspaces": ctx.workspaces.iter().map(|w| mask_workspace(&ctx, w)).collect::<Vec<_>>(),
+            "disabledSources": ctx.disabled_sources.iter().map(|d| json!({ "workspace": d.workspace, "key": d.key, "reason": d.reason })).collect::<Vec<_>>(),
         },
         "findings": ctx.findings.iter().map(|f| json!({ "level": f.level.as_str(), "check": f.check, "message": f.message })).collect::<Vec<_>>(),
         "selected": selected,
@@ -877,6 +924,69 @@ mod tests {
         assert_eq!(c.workspaces[0].sources.len(), 1);
         let strict = preflight(&d, Mode::Strict).unwrap_err();
         assert_eq!(strict.check.as_deref(), Some("source"));
+    }
+
+    // §5.1.2: вимкнене джерело без source-set не зупиняє префлайт (навіть Strict), іде в `disabled_sources` із
+    // санітизованою причиною й не потрапляє в джерела контексту. Невимкнене без source-set — зупинка (інваріант 1
+    // плану B1; тест вище `lenient_collects_workspace_and_source_findings_in_order`).
+    #[test]
+    fn disabled_source_without_set_is_listed_not_stopped_and_selecting_it_stops() {
+        let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: ws\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\st' } }\n      ext: { truth: git }\n      Off: { truth: storage, storage: { path: 'C:\\o' }, enabled: false, reason: \"нема\\n<b>\" }\n";
+        let d = repo("disabled", manifest, Some(PROJECT));
+        let c = preflight(&d, Mode::Strict).unwrap();
+        assert!(c.ok && c.findings.is_empty(), "{:?}", c.findings);
+        assert_eq!(
+            c.disabled_sources,
+            vec![DisabledSource {
+                workspace: "ws".into(),
+                key: "Off".into(),
+                reason: "\"нема &lt;b&gt;\"".into(),
+            }]
+        );
+        let keys: Vec<&str> = c.workspaces[0]
+            .sources
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(keys, ["cf", "ext"]);
+        // Без -Source вимкненого не видно ні через фільтр truth, ні в повному виборі.
+        assert_eq!(
+            select_sources(&c, None, None, &[Truth::Storage])
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            select_sources(&c, Some("ws"), Some("off"), &[]).unwrap_err(),
+            "джерело 'Off' вимкнене в маніфесті: \"нема &lt;b&gt;\""
+        );
+    }
+
+    // Ключ, увімкнений в одному воркспейсі й вимкнений в іншому: без -Workspace — «у кількох воркспейсах», з
+    // -Workspace — те джерело, яке названо.
+    #[test]
+    fn key_enabled_in_one_workspace_and_disabled_in_another_is_ambiguous() {
+        let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: ws\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\st' } }\n      ext: { truth: git }\n  - path: w2\n    sources:\n      CF: { truth: git, enabled: false, reason: r }\n";
+        let d = repo("ambig", manifest, Some(PROJECT));
+        std::fs::create_dir_all(d.join("w2")).unwrap();
+        std::fs::write(
+            d.join("w2").join("v8project.yaml"),
+            "providers: { push: designer, pull: designer, download: designer }\nsource-set:\n  - { name: e2, type: EXTENSION, path: e2 }\n",
+        )
+        .unwrap();
+        let c = preflight(&d, Mode::Strict).unwrap();
+        assert_eq!(
+            select_sources(&c, None, Some("cf"), &[]).unwrap_err(),
+            "Ключ 'cf' є у кількох воркспейсах: ws, w2 — уточніть -Workspace."
+        );
+        assert_eq!(
+            select_sources(&c, Some("ws"), Some("cf"), &[]).unwrap()[0].key,
+            "cf"
+        );
+        assert_eq!(
+            select_sources(&c, Some("w2"), Some("cf"), &[]).unwrap_err(),
+            "джерело 'CF' вимкнене в маніфесті: \"r\""
+        );
     }
 
     // Інваріант (ADR-0021 п. 5): у JSON підкоманди пароль, дбмс і рядок підключення сирим текстом не з'являються.

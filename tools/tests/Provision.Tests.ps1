@@ -865,3 +865,152 @@ Describe 'kit provision — платформа: порожня база й ба�
     }
 
 }
+
+Describe 'kit provision — набори поза джерелами контексту (похідний набір)' {
+    BeforeAll {
+        Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
+        function script:Invoke-Provision { param([string]$Repo, [string[]]$More = @())
+            Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $Repo -More $More }
+        # Воркспейс зі storage-основою, розширенням і похідним набором gen. Фікстура сама не вміє truth: derived,
+        # тож маніфест пишемо текстом; source-set і дерева дає фікстура.
+        function script:New-DerivedRepo { param([string]$Name, [string]$BaseTruth = 'storage')
+            $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+                @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = $BaseTruth }
+                @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }
+                @{ Name = 'gen'; Type = 'EXTENSION'; Path = 'gen/src'; Truth = 'derived' }) } }
+            $baseLine = if ($BaseTruth -eq 'storage') { "      base: { truth: storage, storage: { path: 'D:\no-such-storage' } }" }
+                        else { "      base: { truth: $BaseTruth, dump: { from: dev } }" }
+            $manifest = @('version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:', $baseLine,
+                "      Alpha_SMB: { truth: storage, storage: { path: 'D:\no-such-storage2' } }",
+                '      gen: { truth: derived }') -join "`n"
+            New-KitFakeRepo -Root (Join-Path $TestDrive $Name) -Workspaces $ws -ManifestText $manifest -WithSupply -WithGitignore -WithHooks }
+        function script:Get-PushSteps { param([string]$Output)
+            @(($Output -split "`r?`n") | Where-Object { $_ -like '*"op":"push"*' }) }
+    }
+
+    It 'у кожному виді бази кожен push має sourceSet, основа першою, похідного серед них немає (інваріант 6)' {
+        $repo = New-DerivedRepo -Name 'inv6'
+        $dt = Join-Path $TestDrive 'demo.dt'; Set-Content -LiteralPath $dt -Value 'dt'
+        $cases = @(
+            @{ Kind = 'file-empty'; More = @() }
+            @{ Kind = 'file-dt'; More = @('-Template', $dt) }
+            @{ Kind = 'server-existing'; More = @('-ServerBase', 'Existing'); Server = $true })
+        foreach ($c in $cases) {
+            if ($c.Server) { Set-KitFakeAgentBase -Repo $repo -Connection 'Srvr=VSDEV;Ref=agent_alpha;' }
+            $r = Invoke-Provision -Repo $repo -More $c.More
+            $r.ExitCode | Should -Be 0 -Because "$($c.Kind): $($r.Output)"
+            $push = @(Get-PushSteps -Output $r.Output)
+            $push.Count | Should -Be 2 -Because "$($c.Kind): $($r.Output)"
+            $push[0] | Should -BeLike '*"sourceSet":"base"*' -Because $c.Kind
+            $push[1] | Should -BeLike '*"sourceSet":"Alpha_SMB"*' -Because $c.Kind
+            $r.Output | Should -Not -BeLike '*"sourceSet":"gen"*' -Because $c.Kind
+            if ($c.Kind -eq 'file-empty') { $r.Output | Should -Not -BeLike '*"force":true*' }
+            else { foreach ($p in $push) { $p | Should -BeLike '*"force":true*' } }
+        }
+    }
+
+    It 'контроль: без наборів поза джерелами кроки без sourceSet, як на main' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+            @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }
+            @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }) } }
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'ctl6') -Workspaces $ws -WithSupply -WithGitignore -WithHooks
+        $r = Invoke-Provision -Repo $repo
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -BeLike '*"op":"push","args":{},"dryRun":true*'
+        $r.Output | Should -Not -BeLike '*sourceSet*'
+    }
+
+    It 'похідний набір не власник: порожнє дерево похідного CONFIGURATION не зупиняє provision' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+            @{ Name = 'genCf'; Type = 'CONFIGURATION'; Path = 'gen/cf'; Truth = 'derived' }
+            @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }) } }
+        $manifest = @('version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+            '      genCf: { truth: derived }', "      Alpha_SMB: { truth: storage, storage: { path: 'D:\no-such-storage' } }") -join "`n"
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'owner') -Workspaces $ws -ManifestText $manifest -WithHooks
+        Remove-Item -LiteralPath (Join-Path $repo 'Alpha_SMB/gen/cf/Configuration.xml') -Force
+        $r = Invoke-Provision -Repo $repo
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Not -BeLike '*бракує власника*'
+    }
+
+    It 'похідний набір не рахується в кількості запозичених об''єктів' {
+        $repo = New-DerivedRepo -Name 'adopted' -BaseTruth 'dump'
+        Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/gen/src/Obj.xml') -Value '<ObjectBelonging>Adopted</ObjectBelonging>' -Encoding UTF8
+        $r = Invoke-Provision -Repo $repo
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -BeLike '*бракує власника*'
+        $r.Output | Should -BeLike '*не позичає жодного об''єкта*'
+    }
+
+    It 'workPath у дереві похідного набору — зупинка до створення бази (інваріант 7)' {
+        $repo = New-DerivedRepo -Name 'inv7'
+        $vp = Join-Path $repo 'Alpha_SMB/v8project.yaml'
+        ((Get-Content -LiteralPath $vp -Raw) -replace "workPath: 'build'", "workPath: 'gen/src'") |
+            Set-Content -LiteralPath $vp -Encoding UTF8 -NoNewline
+        $r = Invoke-Provision -Repo $repo -More @('-Apply')
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -BeLike "*збігається з деревом джерела 'gen'*"
+        Join-Path $repo 'Alpha_SMB/gen/src/ib' | Should -Not -Exist
+        Join-Path $repo 'Alpha_SMB/build/ib' | Should -Not -Exist
+    }
+
+    It 'workPath у дереві набору, якого немає серед джерел контексту (незаявлений) — теж зупинка, а push йде з sourceSet (інваріант 7)' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+            @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }
+            @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }
+            @{ Name = 'orphan'; Type = 'EXTENSION'; Path = 'orph/src' }) } }
+        $manifest = @('version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+            "      base: { truth: storage, storage: { path: 'D:\no-such-storage' } }",
+            "      Alpha_SMB: { truth: storage, storage: { path: 'D:\no-such-storage2' } }") -join "`n"
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'inv7-orphan') -Workspaces $ws -ManifestText $manifest -WithSupply -WithGitignore -WithHooks
+        $ok = Invoke-Provision -Repo $repo
+        $ok.ExitCode | Should -Be 0 -Because $ok.Output
+        @(Get-PushSteps -Output $ok.Output).Count | Should -Be 2
+        $ok.Output | Should -Not -BeLike '*"sourceSet":"orphan"*'
+        $vp = Join-Path $repo 'Alpha_SMB/v8project.yaml'
+        ((Get-Content -LiteralPath $vp -Raw) -replace "workPath: 'build'", "workPath: 'orph/src'") |
+            Set-Content -LiteralPath $vp -Encoding UTF8 -NoNewline
+        $r = Invoke-Provision -Repo $repo -More @('-Apply')
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -BeLike "*збігається з деревом джерела 'orphan'*"
+    }
+
+    It 'vendor-основа плюс незаявлений набір: push лише розширення, ключа основи в push немає (фільтр vendor)' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+            @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'vendor' }
+            @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }
+            @{ Name = 'orphan'; Type = 'EXTENSION'; Path = 'orph/src' }) } }
+        $manifest = @('version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+            '      base: { truth: vendor, dump: { from: dev } }',
+            "      Alpha_SMB: { truth: storage, storage: { path: 'D:\no-such-storage2' } }") -join "`n"
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'vendor-orphan') -Workspaces $ws -ManifestText $manifest -WithGitignore -WithHooks
+        $dt = Join-Path $TestDrive 'vendor.dt'; Set-Content -LiteralPath $dt -Value 'dt'
+        $r = Invoke-Provision -Repo $repo -More @('-Template', $dt)
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $push = @(Get-PushSteps -Output $r.Output)
+        $push.Count | Should -Be 1 -Because $r.Output
+        $push[0] | Should -BeLike '*"sourceSet":"Alpha_SMB"*'
+        $r.Output | Should -Not -BeLike '*"sourceSet":"base"*'
+        $r.Output | Should -Not -BeLike '*"sourceSet":"orphan"*'
+    }
+
+    It 'вимкнене джерело з оголошеним набором: його набору серед push немає' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+            @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }
+            @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }
+            @{ Name = 'off'; Type = 'EXTENSION'; Path = 'off/src' }) } }
+        $manifest = @('version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+            "      base: { truth: storage, storage: { path: 'D:\no-such-storage' } }",
+            "      Alpha_SMB: { truth: storage, storage: { path: 'D:\no-such-storage2' } }",
+            "      off: { truth: storage, enabled: false, reason: 'вимкнено у тесті', storage: { path: 'D:\no-such-storage3' } }") -join "`n"
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'disabled-set') -Workspaces $ws -ManifestText $manifest -WithSupply -WithGitignore -WithHooks
+        $r = Invoke-Provision -Repo $repo
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $push = @(Get-PushSteps -Output $r.Output)
+        $push.Count | Should -Be 2 -Because $r.Output
+        $push[0] | Should -BeLike '*"sourceSet":"base"*'
+        $push[1] | Should -BeLike '*"sourceSet":"Alpha_SMB"*'
+        $r.Output | Should -Not -BeLike '*"sourceSet":"off"*'
+    }
+}

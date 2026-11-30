@@ -3,9 +3,14 @@
 //
 // Ім'я невідомого ключа й запис без значення не друкуються ніколи (ADR-0021 п. 5): у flow-мапі запис без `:`
 // стає ключем цілком, і секрет опиняється в ньому. Друкуємо шлях до мапи, дозволені ключі й підказку.
+//
+// `enabled` приймає лише булевий скаляр YAML без лапок (`get_bool`): рядок `"false"` — помилка. Відома відмінність
+// KD-10: PowerShell (powershell-yaml, `[bool]::TryParse`) бере за булеве будь-який регістр (`fAlSe`), Rust — лише
+// написання схеми YAML 1.2 core (`false`, `False`, `FALSE`); решта — рядок і відмова.
 
 use super::yaml::{
-    Emptiness, assert_scalar, contains, eq_ci, get, get_string, keys, ps_string, read_yaml,
+    Emptiness, assert_scalar, contains, eq_ci, get, get_bool, get_string, keys, ps_string,
+    read_yaml,
 };
 use super::{ConfigError, TRUTH_VALUES, Truth};
 use serde_yaml::{Mapping, Value};
@@ -40,6 +45,10 @@ pub struct ManifestSource {
     pub storage_path: Option<String>,
     pub storage_user: Option<String>,
     pub dump_from: Option<String>,
+    /// `enabled: false` у маніфесті — джерело вимкнене; поля немає чи `enabled: true` — увімкнене.
+    pub enabled: bool,
+    /// Причина вимкнення як у файлі (непорожня; лише для вимкненого джерела). Для виводу — лише після санітизації.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,7 +307,12 @@ pub fn read_manifest(path: &Path, allow_kit_version: bool) -> Result<Manifest, C
             )?;
             let key = ps_string(key_value);
             let swhere = format!("{where_}, воркспейс '{ws_path}', джерело '{key}'");
-            let src_map = assert_map_keys(src, &["truth", "storage", "dump"], &["truth"], &swhere)?;
+            let src_map = assert_map_keys(
+                src,
+                &["truth", "storage", "dump", "enabled", "reason"],
+                &["truth"],
+                &swhere,
+            )?;
             sources.push(read_source(src_map, key, &swhere)?);
         }
         workspaces.push(ManifestWorkspace {
@@ -393,7 +407,15 @@ fn read_source(src: &Mapping, key: String, swhere: &str) -> Result<ManifestSourc
                 )));
             }
         }
+        Truth::Derived => {
+            if contains(src, "storage") || contains(src, "dump") {
+                return Err(ConfigError::new(format!(
+                    "{swhere} — truth: derived означає похідний набір без зовнішнього джерела: ні storage:, ні dump: тут не буває."
+                )));
+            }
+        }
     }
+    let (enabled, reason) = read_enabled(src, swhere)?;
     Ok(ManifestSource {
         key,
         truth,
@@ -401,7 +423,40 @@ fn read_source(src: &Mapping, key: String, swhere: &str) -> Result<ManifestSourc
         storage_path,
         storage_user,
         dump_from,
+        enabled,
+        reason,
     })
+}
+
+/// `enabled`/`reason` (§5.1.1): правила `truth` вище діють і для вимкненого джерела — зняти позначку можна без
+/// іншої правки. `enabled` — лише булевий скаляр; `enabled: false` вимагає непорожнього `reason`, `reason` без
+/// `enabled: false` — помилка. Значення в текст не потрапляють.
+fn read_enabled(src: &Mapping, swhere: &str) -> Result<(bool, Option<String>), ConfigError> {
+    let enabled = if contains(src, "enabled") {
+        get_bool(src, "enabled").ok_or_else(|| {
+            ConfigError::new(format!(
+                "{swhere} — enabled: має бути булевим значенням true або false без лапок (значення не друкується)."
+            ))
+        })?
+    } else {
+        true
+    };
+    let reason = if contains(src, "reason") {
+        assert_scalar(src, "reason", swhere, "reason")?;
+        Some(get_string(src, "reason"))
+    } else {
+        None
+    };
+    match (enabled, reason) {
+        (true, Some(_)) => Err(ConfigError::new(format!(
+            "{swhere} — reason: буває лише разом з enabled: false."
+        ))),
+        (false, Some(r)) if !is_blank(&r) => Ok((false, Some(r))),
+        (false, _) => Err(ConfigError::new(format!(
+            "{swhere} — enabled: false потребує непорожнього reason: — чому джерело вимкнене."
+        ))),
+        (true, None) => Ok((true, None)),
+    }
 }
 
 #[cfg(test)]
@@ -523,6 +578,119 @@ mod tests {
                 .unwrap_err()
                 .message()
                 .ends_with("version: 2 не підтримується; kit знає лише version: 1.")
+        );
+    }
+
+    fn one_source(src: &str) -> String {
+        format!("version: 1\nproduct: p\nworkspaces:\n  - path: a\n    sources:\n      k: {src}\n")
+    }
+
+    // §5.1.1, інваріант 2 плану B1: `enabled: false` + `reason` і `truth: derived` приймаються; `reason` без
+    // `enabled: false`, `enabled: false` без непорожнього `reason`, не булеве `enabled`, `derived` зі `storage:`/`dump:` —
+    // помилка; вимкнене джерело проходить ті самі правила `truth`. Тексти — як у PowerShell.
+    #[test]
+    fn enabled_reason_and_derived() {
+        let ok = read(
+            "dis-ok",
+            &one_source(
+                "{ truth: storage, storage: { path: 'C:\\st' }, enabled: False, reason: 'сховище закрите' }",
+            ),
+            false,
+        )
+        .unwrap();
+        let s = &ok.workspaces[0].sources[0];
+        assert_eq!(
+            (s.enabled, s.reason.as_deref(), s.storage_path.as_deref()),
+            (false, Some("сховище закрите"), Some("C:\\st"))
+        );
+        let on = read("on", &one_source("{ truth: git, enabled: true }"), false).unwrap();
+        assert_eq!(
+            (
+                on.workspaces[0].sources[0].enabled,
+                on.workspaces[0].sources[0].reason.clone()
+            ),
+            (true, None)
+        );
+        let derived = read("derived", &one_source("{ truth: Derived }"), false).unwrap();
+        let d = &derived.workspaces[0].sources[0];
+        assert_eq!(
+            (d.truth, d.truth_text.as_str(), d.enabled),
+            (Truth::Derived, "Derived", true)
+        );
+
+        let tail = |tag: &str, src: &str| {
+            read(tag, &one_source(src), false)
+                .unwrap_err()
+                .message()
+                .to_string()
+        };
+        let w = "воркспейс 'a', джерело 'k' — ";
+        let need =
+            format!("{w}enabled: false потребує непорожнього reason: — чому джерело вимкнене.");
+        let alone = format!("{w}reason: буває лише разом з enabled: false.");
+        let not_bool = format!(
+            "{w}enabled: має бути булевим значенням true або false без лапок (значення не друкується)."
+        );
+        let derived_ext = format!(
+            "{w}truth: derived означає похідний набір без зовнішнього джерела: ні storage:, ні dump: тут не буває."
+        );
+        for (tag, src, want) in [
+            ("alone", "{ truth: git, reason: x }", &alone),
+            (
+                "alone-on",
+                "{ truth: git, enabled: true, reason: x }",
+                &alone,
+            ),
+            ("no-reason", "{ truth: git, enabled: false }", &need),
+            (
+                "empty-reason",
+                "{ truth: git, enabled: false, reason: '' }",
+                &need,
+            ),
+            (
+                "blank-reason",
+                "{ truth: git, enabled: false, reason: '  ' }",
+                &need,
+            ),
+            (
+                "null-reason",
+                "{ truth: git, enabled: false, reason: }",
+                &need,
+            ),
+            (
+                "str-false",
+                "{ truth: git, enabled: 'false', reason: x }",
+                &not_bool,
+            ),
+            ("yes", "{ truth: git, enabled: no, reason: x }", &not_bool),
+            ("zero", "{ truth: git, enabled: 0, reason: x }", &not_bool),
+            (
+                "null-enabled",
+                "{ truth: git, enabled: , reason: x }",
+                &not_bool,
+            ),
+            (
+                "derived-st",
+                "{ truth: derived, storage: { path: 'C:\\st' } }",
+                &derived_ext,
+            ),
+            (
+                "derived-dump",
+                "{ truth: derived, dump: { from: dev } }",
+                &derived_ext,
+            ),
+        ] {
+            let e = tail(tag, src);
+            assert!(e.ends_with(want.as_str()), "{tag}: {e}");
+        }
+        // Вимкнене джерело — ті самі правила truth.
+        let e = tail(
+            "dis-no-storage",
+            "{ truth: storage, enabled: false, reason: x }",
+        );
+        assert!(
+            e.ends_with("truth: storage потребує блоку storage: { path: … }."),
+            "{e}"
         );
     }
 }

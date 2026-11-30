@@ -49,7 +49,7 @@ function Invoke-KitPreflight {
         RepoRoot = $null; ManifestPath = $null; OverlayPath = $null
         Manifest = $null; Overlay = $null
         Kind = $null; Label = $null; MainBranch = 'main'
-        Workspaces = @(); Findings = $findings; Ok = $true
+        Workspaces = @(); DisabledSources = @(); Findings = $findings; Ok = $true
     }
     $fail = {
         param([string]$Check, [string]$Message)
@@ -111,6 +111,7 @@ function Invoke-KitPreflight {
     }
 
     $workspaces = [System.Collections.Generic.List[object]]::new()
+    $disabled = [System.Collections.Generic.List[object]]::new()
     foreach ($ws in $ctx.Manifest.Workspaces) {
         $wsFull = Join-Path $root $ws.Path
         if (-not (Test-Path -LiteralPath $wsFull -PathType Container)) {
@@ -141,6 +142,13 @@ function Invoke-KitPreflight {
 
         $sources = [System.Collections.Generic.List[object]]::new()
         foreach ($src in $ws.Sources) {
+            # Вимкнене джерело не звіряється з source-set: їх поєднання ловить check, а зупинка тут блокувала б усі
+            # джерела. Причина — лише санітизованою (сирий reason у контекст не йде). Невимкнене без source-set —
+            # помилка, як і було (ADR-0022 п. 3). Те саме правило — rust/src/config/preflight.rs.
+            if (-not $src.Enabled) {
+                $disabled.Add([pscustomobject]@{ Workspace = $ws.Path; Key = $src.Key; Reason = (ConvertTo-KitSafeReason -Reason $src.Reason) })
+                continue
+            }
             $set = $project.SourceSets | Where-Object Name -eq $src.Key | Select-Object -First 1
             if (-not $set) {
                 & $fail 'source' ("Ключ sources воркспейсу '$($ws.Path)' (ім'я не друкується) не відповідає жодному name: source-set у " +
@@ -179,6 +187,7 @@ function Invoke-KitPreflight {
         })
     }
     $ctx.Workspaces = $workspaces.ToArray()
+    $ctx.DisabledSources = $disabled.ToArray()
     $ctx
 }
 
@@ -188,8 +197,10 @@ function Select-KitSources {
         Джерела за спільними параметрами -Workspace / -Source / -Truth.
     .DESCRIPTION
         -Source без -Workspace дозволений лише коли ключ унікальний у маніфесті;
-        інакше зупинка з переліком воркспейсів. Повертає масив (може бути порожнім) —
-        що робити з порожнім, вирішує команда.
+        інакше зупинка з переліком воркспейсів. -Source, що називає вимкнене джерело
+        (Context.DisabledSources), — зупинка з його причиною; ключ, увімкнений в одному
+        воркспейсі й вимкнений в іншому, без -Workspace неоднозначний. Повертає масив
+        (може бути порожнім) — що робити з порожнім, вирішує команда.
     #>
     [CmdletBinding()]
     param(
@@ -210,16 +221,25 @@ function Select-KitSources {
 
     $sources = @($workspaces | ForEach-Object { $_.Sources })
     if ($Source) {
-        $matched = @($sources | Where-Object Key -eq $Source)
-        if ($matched.Count -eq 0) {
+        # Збіги серед джерел контексту й вимкнених — у порядку воркспейсів.
+        $hits = @(foreach ($w in $workspaces) {
+            foreach ($x in @($w.Sources | Where-Object Key -eq $Source)) { [pscustomobject]@{ Workspace = $w.Path; Source = $x; Disabled = $null } }
+            foreach ($d in @($Context.DisabledSources | Where-Object { $_.Workspace -eq $w.Path -and $_.Key -eq $Source })) {
+                [pscustomobject]@{ Workspace = $w.Path; Source = $null; Disabled = $d }
+            }
+        })
+        if ($hits.Count -eq 0) {
             $scope = if ($Workspace) { "у воркспейсі '$Workspace'" } else { 'у маніфесті' }
             throw "Джерела '$Source' немає $scope. Є: $(($sources.Key | Sort-Object -Unique) -join ', ')."
         }
-        if ($matched.Count -gt 1) {
-            throw ("Ключ '$Source' є у кількох воркспейсах: $($matched.Workspace -join ', ') — " +
+        if ($hits.Count -gt 1) {
+            throw ("Ключ '$Source' є у кількох воркспейсах: $($hits.Workspace -join ', ') — " +
                    'уточніть -Workspace.')
         }
-        $sources = $matched
+        if ($hits[0].Disabled) {
+            throw "джерело '$($hits[0].Disabled.Key)' вимкнене в маніфесті: $($hits[0].Disabled.Reason)"
+        }
+        $sources = @($hits[0].Source)
     }
     if ($Truth) {
         $sources = @($sources | Where-Object { $Truth -contains $_.Truth })

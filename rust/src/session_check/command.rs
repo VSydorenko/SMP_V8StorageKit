@@ -9,11 +9,19 @@
 // Коди (ADR-0021 п. 2, пріоритет 1 > 3 > 4 > 0): 1 — блокувальна помилка `check` чи `GitProblem` джерела;
 // 3 — `partial-read` джерела або `check` дав «не перевірено» (стан не зелений); 4 — є крок (`NewInStorage` чи
 // незлиті коміти); 0 — інакше. Серверне сховище (`server`) і сховище, що не відповіло, — стан машини, код 0.
+//
+// Вимкнене джерело `truth: storage` (план B1, рішення 7; спека §5.1.3а) — рядок `вимкнено: <ключ> — причина з
+// маніфесту: "<reason>"` після рядків сигналів (і тоді, коли сигнали заблоковані помилкою `check`): без нього
+// вимкнене дзеркало зникло б зі «Стану сховищ» безслідно. Сховище такого джерела не читається (його немає серед
+// джерел контексту), код виходу воно не змінює. `reason` — уже санітизований префлайтом (`sanitize_reason`, у
+// лапках): контекст хука агент читає як настанову kit, тож сирий текст причини сюди не потрапляє. Ключ вимкненого
+// джерела — теж вільний текст (префлайт не звіряє його навіть із source-set): він іде через `sanitize_inline`.
 
 use super::activity::{PendingReading, start_reading};
 use super::signal::{Computed, SourceInput, compute};
 use crate::check::{self, MACHINE_STATE_CHECKS};
-use crate::config::{Context, Level, Truth, select_sources};
+use crate::config::yaml::eq_ci;
+use crate::config::{Context, DisabledSource, Level, Truth, sanitize_inline, select_sources};
 use std::io::Write;
 
 /// Параметри виклику.
@@ -36,6 +44,38 @@ fn put(out: &mut dyn Write, line: &str) {
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
 
+/// Вимкнені джерела `truth: storage` за `-Workspace`/`-Source` у порядку маніфесту. `truth` — з маніфесту: у
+/// контексті вимкнене джерело його не несе.
+fn disabled_storage<'a>(ctx: &'a Context, opts: &check::Options) -> Vec<&'a DisabledSource> {
+    let Some(manifest) = &ctx.manifest else {
+        return Vec::new();
+    };
+    let workspace = opts.workspace.as_deref().filter(|w| !w.is_empty());
+    let source = opts.source.as_deref().filter(|s| !s.is_empty());
+    ctx.disabled_sources
+        .iter()
+        .filter(|d| workspace.is_none_or(|w| eq_ci(&d.workspace, w)))
+        .filter(|d| source.is_none_or(|s| eq_ci(&d.key, s)))
+        .filter(|d| {
+            manifest
+                .workspaces
+                .iter()
+                .find(|w| w.path == d.workspace)
+                .and_then(|w| w.sources.iter().find(|s| s.key == d.key))
+                .is_some_and(|s| s.truth == Truth::Storage)
+        })
+        .collect()
+}
+
+/// Рядок вимкненого джерела: ключ — через `sanitize_inline`, `reason` — як є (уже санітизований і в лапках).
+fn disabled_line(d: &DisabledSource) -> String {
+    format!(
+        "вимкнено: {} — причина з маніфесту: {}",
+        sanitize_inline(&d.key),
+        d.reason
+    )
+}
+
 /// Виконує команду: друкує в `out`, повертає код виходу. `Err` — лише помилка виклику (код 2).
 pub fn run(ctx: &Context, opts: &Options, out: &mut dyn Write) -> Result<i32, check::UsageError> {
     let report = check::run(ctx, &opts.check)?;
@@ -54,6 +94,7 @@ pub fn run(ctx: &Context, opts: &Options, out: &mut dyn Write) -> Result<i32, ch
         .iter()
         .filter(|f| f.level == Level::Warn && (f.check != "storage-path" || unchecked(f)))
         .collect();
+    let disabled = disabled_storage(ctx, &opts.check);
 
     if blocking {
         if opts.as_json {
@@ -67,6 +108,9 @@ pub fn run(ctx: &Context, opts: &Options, out: &mut dyn Write) -> Result<i32, ch
                 if unchecked(w) {
                     put(out, &format!("[!] {}", w.message));
                 }
+            }
+            for d in &disabled {
+                put(out, &disabled_line(d));
             }
             put(
                 out,
@@ -105,8 +149,12 @@ pub fn run(ctx: &Context, opts: &Options, out: &mut dyn Write) -> Result<i32, ch
         for w in &warns {
             put(out, &format!("[!] {}", w.message));
         }
-        if sources.is_empty() {
+        // Усі storage-джерела вимкнені (сховища ще немає, ADR-0022) — «у маніфесті немає» суперечило б рядкам
+        // «вимкнено:» нижче.
+        if sources.is_empty() && disabled.is_empty() {
             put(out, "- джерел truth: storage у маніфесті немає.");
+        } else if sources.is_empty() {
+            put(out, "- увімкнених джерел truth: storage немає.");
         }
     }
 
@@ -140,6 +188,11 @@ pub fn run(ctx: &Context, opts: &Options, out: &mut dyn Write) -> Result<i32, ch
             }
         }
         computed.push(c);
+    }
+    if !opts.as_json {
+        for d in &disabled {
+            put(out, &disabled_line(d));
+        }
     }
 
     if opts.as_json {

@@ -350,6 +350,33 @@ fn names_outside_the_manifest_are_usage_errors_code_2() {
     assert!(run_check(&h.root, &o).is_ok());
 }
 
+// Перелік «Є: …» у `check` — ті самі ключі, що в `select_sources`: без вимкнених джерел (їх немає серед джерел
+// контексту). `-Source <вимкнене>` — зупинка з санітизованою причиною, код 2.
+#[test]
+fn unknown_source_list_omits_disabled_keys_and_disabled_source_stops() {
+    let tmp = TempDir::new("names-disabled");
+    let root = tmp.0.join("repo");
+    init_repo(&root, "main", true);
+    write_workspace(&root, "a", &["cf"]);
+    write_manifest(&root, None, &[("a", &[("cf", "storage")])]);
+    std::fs::write(
+        root.join("v8storagekit.yaml"),
+        "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\st' } }\n      Off: { truth: git, enabled: false, reason: \"нема\\n<b>\" }\n",
+    )
+    .unwrap();
+    let (registry, _) = install_unica(&tmp, "user", None, "0.16.0", "0.18.1");
+    let mut o = opts(&registry);
+    o.source = Some("zzz".into());
+    let e = run_check(&root, &o).unwrap_err();
+    assert_eq!(e.to_string(), "Джерела 'zzz' немає у маніфесті. Є: cf.");
+    o.source = Some("off".into());
+    let e = run_check(&root, &o).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "джерело 'Off' вимкнене в маніфесті: \"нема &lt;b&gt;\""
+    );
+}
+
 #[test]
 fn ambiguous_key_without_workspace_is_usage_error() {
     let tmp = TempDir::new("ambig");
@@ -723,6 +750,46 @@ fn unique_keys_is_case_insensitive_and_ignores_the_selection() {
     assert_eq!(r.code, 1);
 }
 
+// План B1, рішення 2: вимкнене джерело `truth: storage` теж займає ключ — гілка storage/<ключ> стане спільною,
+// щойно позначку знімуть. Вимкнене джерело іншого `truth` ключа не займає.
+#[test]
+fn unique_keys_counts_a_disabled_storage_source() {
+    let tmp = TempDir::new("unique-disabled");
+    let root = tmp.0.join("repo");
+    init_repo(&root, "main", true);
+    write_workspace(&root, "a", &["cf"]);
+    write_workspace(&root, "b", &["x"]);
+    write_manifest(
+        &root,
+        None,
+        &[("a", &[("cf", "storage")]), ("b", &[("x", "storage")])],
+    );
+    let (registry, _) = install_unica(&tmp, "user", None, "0.16.0", "0.18.1");
+    let manifest = |off_truth: &str| {
+        let off = if off_truth == "storage" {
+            "{ truth: storage, storage: { path: 'C:\\st' }, enabled: false, reason: r }"
+        } else {
+            "{ truth: git, enabled: false, reason: r }"
+        };
+        format!(
+            "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: {{ truth: storage, storage: {{ path: 'C:\\st' }} }}\n  - path: b\n    sources:\n      x: {{ truth: storage, storage: {{ path: 'C:\\st' }} }}\n      CF: {off}\n"
+        )
+    };
+    std::fs::write(root.join("v8storagekit.yaml"), manifest("storage")).unwrap();
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    let f = by(&r, "unique-keys");
+    assert_eq!(f.len(), 1, "{:?}", r.findings);
+    assert_eq!(f[0].level, Level::Error);
+    assert_eq!(
+        f[0].message,
+        "Ключ 'cf' з truth: storage повторюється у воркспейсах a, b — гілка storage/cf була б спільною. Перейменуйте source-set в одному з них."
+    );
+    // Контроль: вимкнене джерело `truth: git` з тим самим ключем знахідки не дає.
+    std::fs::write(root.join("v8storagekit.yaml"), manifest("git")).unwrap();
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    assert!(by(&r, "unique-keys").is_empty(), "{:?}", r.findings);
+}
+
 #[test]
 fn undeclared_source_set_is_a_warning_per_set() {
     let tmp = TempDir::new("undeclared");
@@ -745,6 +812,134 @@ fn undeclared_source_set_is_a_warning_per_set() {
     );
     assert!(f[0].message.contains("рядок 'Stray/** -text'"));
     assert_eq!(r.code, 0);
+}
+
+/// `v8project.yaml` воркспейсу з довільними `(name, path)` source-set (тип CONFIGURATION).
+fn write_project(root: &Path, ws: &str, sets: &[(&str, &str)]) {
+    let dir = root.join(ws);
+    std::fs::create_dir_all(&dir).unwrap();
+    let list: Vec<String> = sets
+        .iter()
+        .map(|(n, p)| format!("  - {{ name: {n}, type: CONFIGURATION, path: '{p}' }}\n"))
+        .collect();
+    std::fs::write(
+        dir.join("v8project.yaml"),
+        format!(
+            "providers: {{ push: designer, pull: designer, download: designer }}\nsource-set:\n{}",
+            list.concat()
+        ),
+    )
+    .unwrap();
+}
+
+// План B1, §5.1.3: вимкнене джерело — `[i] source-disabled` із санітизованою причиною і без проби сховища;
+// його source-set у `v8project.yaml` (ключ і `name:` у різному регістрі) — `error disabled-source-has-set`, код 1, а
+// `source-set-path-missing` для такого набору мовчить (рецепту з sync для нього немає).
+#[test]
+fn disabled_source_is_info_without_probe_and_its_declared_set_is_an_error() {
+    let tmp = TempDir::new("disabled");
+    let root = tmp.0.join("repo");
+    init_repo(&root, "main", true);
+    install_hooks(&root);
+    write_project(&root, "a", &[("cf", "cf")]);
+    std::fs::create_dir_all(root.join("a").join("cf")).unwrap();
+    write_manifest(&root, None, &[("a", &[("cf", "git")])]);
+    let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: git }\n      Off: { truth: storage, storage: { path: 'C:\\kit-off-probe-marker' }, enabled: false, reason: \"нема\\n<b>\" }\n";
+    std::fs::write(root.join("v8storagekit.yaml"), manifest).unwrap();
+    let (registry, _) = install_unica(&tmp, "user", None, "0.16.0", "0.18.1");
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    let f = by(&r, "source-disabled");
+    assert_eq!(f.len(), 1, "{:?}", r.findings);
+    assert_eq!(f[0].level, Level::Info);
+    assert_eq!(
+        f[0].message,
+        "a/Off: джерело вимкнене в маніфесті (enabled: false) — причина з маніфесту: \"нема &lt;b&gt;\". Сховище й дерево не перевіряються, sync його не дзеркалить."
+    );
+    // Проби каталогу сховища вимкненого джерела немає (у парі зі ствердженням вище).
+    assert!(
+        !r.findings
+            .iter()
+            .any(|x| x.message.contains("kit-off-probe-marker")),
+        "{:?}",
+        r.findings
+    );
+    assert!(by(&r, "disabled-source-has-set").is_empty());
+    assert_eq!(r.code, 0, "{:?}", r.findings);
+
+    // Набір вимкненого джерела оголошено (інший регістр, теки немає): error, код 1, path-missing для нього мовчить.
+    write_project(&root, "a", &[("cf", "cf"), ("off", "off")]);
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    let f = by(&r, "disabled-source-has-set");
+    assert_eq!(f.len(), 1, "{:?}", r.findings);
+    assert_eq!(f[0].level, Level::Error);
+    assert!(
+        f[0].message
+            .starts_with("a/Off: вимкнене джерело має source-set 'off' у a/v8project.yaml"),
+        "{}",
+        f[0].message
+    );
+    assert!(
+        by(&r, "source-set-path-missing").is_empty(),
+        "{:?}",
+        r.findings
+    );
+    assert_eq!(r.code, 1);
+}
+
+// План B1, §5.1.3: `source-set-path-missing` — warn на набір без теки (шлях не існує чи веде на файл) з рецептом за
+// `truth`; шлях нормалізовано (`./x/../ok` на наявну теку — знахідки немає). Похідний набір заявлений — без
+// `undeclared-source`, незаявлений — з ним.
+#[test]
+fn source_set_path_missing_gives_a_recipe_per_truth_and_normalizes_the_path() {
+    let tmp = TempDir::new("path-missing");
+    let root = tmp.0.join("repo");
+    init_repo(&root, "main", true);
+    write_project(
+        &root,
+        "a",
+        &[
+            ("st", "st"),
+            ("vd", "vd"),
+            ("dv", "dv"),
+            ("gt", "f.txt"),
+            ("ok", "./x/../ok"),
+            ("un", "un"),
+        ],
+    );
+    std::fs::create_dir_all(root.join("a").join("ok")).unwrap();
+    std::fs::write(root.join("a").join("f.txt"), "файл, не тека").unwrap();
+    write_manifest(&root, None, &[("a", &[("ok", "git")])]);
+    let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      st: { truth: storage, storage: { path: 'C:\\st' } }\n      vd: { truth: vendor, dump: { from: dev } }\n      dv: { truth: derived }\n      gt: { truth: git }\n      ok: { truth: git }\n";
+    std::fs::write(root.join("v8storagekit.yaml"), manifest).unwrap();
+    let (registry, _) = install_unica(&tmp, "user", None, "0.16.0", "0.18.1");
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    let f = by(&r, "source-set-path-missing");
+    let find = |name: &str| {
+        let head = format!("a: тека source-set '{name}' ");
+        f.iter()
+            .find(|x| x.message.starts_with(&head))
+            .map(|x| x.message.clone())
+    };
+    assert_eq!(f.len(), 5, "{:?}", r.findings);
+    assert!(f.iter().all(|x| {
+        x.level == Level::Warn
+            && x.message
+                .contains("Уніка 0.16 відмовляє такий воркспейс цілком")
+    }));
+    for (name, recipe) in [
+        ("st", "перший kit sync -Source st -Apply"),
+        ("vd", "kit dump -Source vd -Apply"),
+        ("dv", "скрипт збірки проєкту"),
+        ("gt", "truth: git має лежати в репозиторії"),
+        ("un", "не заявлено в маніфесті"),
+    ] {
+        let m = find(name).unwrap_or_else(|| panic!("{name}: {:?}", r.findings));
+        assert!(m.contains(recipe), "{m}");
+    }
+    assert!(find("ok").is_none(), "{:?}", r.findings);
+    let undeclared = by(&r, "undeclared-source");
+    assert_eq!(undeclared.len(), 1, "{:?}", r.findings);
+    assert!(undeclared[0].message.contains("source-set 'un'"));
 }
 
 /// Зламаний `.git` вкладеного репозиторію всередині зовнішнього: git не мусить піднятись до зовнішнього й

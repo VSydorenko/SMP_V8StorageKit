@@ -4,7 +4,7 @@ Set-StrictMode -Version Latest
 Import-Module "$PSScriptRoot/Yaml.psm1"
 
 # Словник truth і типові значення. Це єдине місце, де вони оголошені.
-$script:TruthValues         = @('storage', 'dump', 'vendor', 'git')
+$script:TruthValues         = @('storage', 'dump', 'vendor', 'git', 'derived')
 $script:DefaultStorageUser  = 'gitbot'
 $script:DefaultMainBranch   = 'main'
 
@@ -67,6 +67,29 @@ function Assert-KitStoragePathForm {
     if ($Path -notmatch '^(?i:[A-Z]:\\|\\\\|tcp://|http://|https://)') {
         throw "$Where — шлях сховища має форму абсолютного шляху з диском (X:\…), UNC (\\сервер\…) або адреси tcp://…, http://…, https://… (значення не друкується). Перевірте пробіл після ':' і форму 'ключ: значення'."
     }
+}
+
+function ConvertTo-KitSafeReason {
+    <#
+    .SYNOPSIS
+        Причина вимкнення джерела (reason маніфесту), придатна до виводу: один рядок, без сирих < > ", не довша за
+        стелю, у лапках.
+    .DESCRIPTION
+        reason — вільний текст із репозиторію, а вивід kit і контекст хука агент читає як настанову kit. Керівні
+        символи (Cc) і U+2028/U+2029 — пробіл, пробіли зливаються й обрізаються по краях; < > " — &lt; &gt; &quot;;
+        стеля 200 символів після екранування (руни, не UTF-16: довший текст — 199 символів і «…»); результат у
+        подвійних лапках. Копія rust/src/config/reason.rs (sanitize_reason); паритет — ConfigParity (disabledSources).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Reason)
+    $flat = [regex]::Replace($Reason, '[\p{Cc}\u2028\u2029]', ' ')
+    $flat = [regex]::Replace($flat, ' {2,}', ' ').Trim(' ')
+    $escaped = $flat.Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;')
+    $runes = @($escaped.EnumerateRunes())
+    if ($runes.Count -gt 200) {
+        $escaped = (-join @($runes[0..198] | ForEach-Object { $_.ToString() })) + [string][char]0x2026
+    }
+    '"' + $escaped + '"'
 }
 
 function Read-KitManifest {
@@ -148,7 +171,7 @@ function Read-KitManifest {
         foreach ($key in @($srcRaw.Keys)) {
             $src    = $srcRaw[$key]
             $swhere = "$where, воркспейс '$wsPath', джерело '$key'"
-            Assert-KitMapKeys -Map $src -Allowed @('truth', 'storage', 'dump') -Required @('truth') -Where $swhere
+            Assert-KitMapKeys -Map $src -Allowed @('truth', 'storage', 'dump', 'enabled', 'reason') -Required @('truth') -Where $swhere
 
             $truth = [string]$src['truth']
             if ($script:TruthValues -notcontains $truth) {
@@ -181,6 +204,28 @@ function Read-KitManifest {
                         throw "$swhere — truth: git означає, що зовнішнього джерела немає: ні storage:, ні dump: тут не буває."
                     }
                 }
+                'derived' {
+                    if ($src.Contains('storage') -or $src.Contains('dump')) {
+                        throw "$swhere — truth: derived означає похідний набір без зовнішнього джерела: ні storage:, ні dump: тут не буває."
+                    }
+                }
+            }
+
+            # enabled/reason: правила truth вище діють і для вимкненого джерела — зняти позначку можна без іншої правки.
+            # enabled — лише YAML-булеве (рядок 'false' — помилка); enabled: false вимагає непорожнього reason, reason без
+            # enabled: false — помилка. Значення в текст не потрапляють. Те саме правило — rust/src/config/manifest.rs.
+            $enabled = $true
+            if ($src.Contains('enabled')) {
+                if ($src['enabled'] -isnot [bool]) {
+                    throw "$swhere — enabled: має бути булевим значенням true або false без лапок (значення не друкується)."
+                }
+                $enabled = $src['enabled']
+            }
+            $reason = $null
+            if ($src.Contains('reason')) { $reason = [string]$src['reason'] }
+            if ($enabled -and $null -ne $reason) { throw "$swhere — reason: буває лише разом з enabled: false." }
+            if (-not $enabled -and [string]::IsNullOrWhiteSpace($reason)) {
+                throw "$swhere — enabled: false потребує непорожнього reason: — чому джерело вимкнене."
             }
 
             $sources.Add([pscustomobject]@{
@@ -189,6 +234,8 @@ function Read-KitManifest {
                 StoragePath = $storagePath
                 StorageUser = $storageUser
                 DumpFrom    = $dumpFrom
+                Enabled     = $enabled
+                Reason      = $reason
             })
         }
         $workspaces.Add([pscustomobject]@{ Path = $wsPath; Sources = $sources.ToArray() })
@@ -339,4 +386,4 @@ function Resolve-KitInfobase {
     $Overlay.Infobases[$Name]
 }
 
-Export-ModuleMember -Function Assert-KitMapKeys, Read-KitManifest, Read-KitLocalOverlay, Resolve-KitInfobase, Save-KitOverlayAgentBase
+Export-ModuleMember -Function Assert-KitMapKeys, ConvertTo-KitSafeReason, Read-KitManifest, Read-KitLocalOverlay, Resolve-KitInfobase, Save-KitOverlayAgentBase

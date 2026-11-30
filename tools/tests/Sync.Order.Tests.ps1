@@ -63,6 +63,21 @@ Describe 'kit sync — порядок джерел клієнтського во
         $out | Should -Not -BeLike '*не синхронізовано*'
     }
 
+    It 'вимкнене джерело без source-set (B1 §5.1.2): префлайт Strict не зупиняється, прев''ю обробляє звичайні джерела' {
+        $lines = [System.Collections.Generic.List[string]]::new()
+        foreach ($l in 'version: 1', 'product: Fake', 'workspaces:', '  - path: Client_UNF', '    sources:') { $lines.Add($l) }
+        foreach ($k in 'ExtA', 'base', 'Доработки') {
+            $d = Join-Path $TestDrive "disabled-storage-$k"; New-Item -ItemType Directory -Path $d -Force | Out-Null
+            $lines.Add("      ${k}: { truth: storage, storage: { path: '$d' } }")
+        }
+        $lines.Add("      Нове: { truth: storage, storage: { path: 'C:\no-such-storage-new' }, enabled: false, reason: 'сховище ще не заведено' }")
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'disabled') -Workspaces (New-KitClientWorkspaces) -ManifestText ($lines -join "`n") -WithHooks -WithGitignore -WithAgentBase
+        $ctx = Invoke-KitPreflight -RepoRoot $repo
+        @($ctx.DisabledSources.Key) | Should -Be @('Нове')
+        $null = Invoke-KitSync -Context $ctx
+        @($script:Seen) | Should -Be @('<CONFIGURATION>', 'ExtA', 'Доработки')
+    }
+
     It 'два воркспейси: порядок воркспейсів маніфестний, CONFIGURATION першим у кожному' {
         $ws = New-KitClientWorkspaces
         $ws['Second_UNF'] = @{ Infobase = 'File=build/ib'; Sets = @(
