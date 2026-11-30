@@ -570,6 +570,10 @@ pub fn version_state(
     let Some(project) = p.version else {
         return Ok(mk(Status::Invalid, None, Some(p.source), p.error));
     };
+    if semver(&project).is_none() {
+        let note = format!("v8storagekit.version \"{project}\" не є x.y.z");
+        return Ok(mk(Status::Invalid, None, Some(p.source), Some(note)));
+    }
     let st = mk(Status::Current, Some(project.clone()), Some(p.source), None);
     Ok(match semver(&project).cmp(&plugin_v) {
         std::cmp::Ordering::Equal => st,
@@ -855,6 +859,19 @@ mod tests {
         );
         let s = state(&plugin2, &project);
         assert_eq!((s.status, s.steps), (Status::ConnectedBefore, 0));
+        assert_eq!(s.hook_line(), None);
+    }
+
+    #[test]
+    fn overflowing_project_version_is_invalid_not_behind() {
+        let (plugin, project) = world("overflow");
+        project.write(
+            ".agents/kit.profile.json",
+            r#"{"v8storagekit":{"version":"99999999999.0.0"}}"#,
+        );
+        let s = state(&plugin, &project);
+        assert_eq!(s.status, Status::Invalid);
+        assert!(s.note.as_ref().unwrap().contains("99999999999.0.0"));
         assert_eq!(s.hook_line(), None);
     }
 
