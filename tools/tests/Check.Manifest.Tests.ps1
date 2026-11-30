@@ -31,6 +31,24 @@ Describe 'kit check — інваріанти репозиторію-спожив
         $ok.Output | Should -Not -BeLike '*немає в маніфесті*'
     }
 
+    # План B1, інваріант 3: вимкнене джерело не вимикає стражів дерева. Вимкнене vendor-джерело, чий source-set
+    # оголошено (ключ і name: у різному регістрі), а дерево не гітігноровано, — error disabled-source-has-set, код 1.
+    It 'вимкнене vendor-джерело з оголошеним source-set (інший регістр) і деревом без .gitignore — error disabled-source-has-set, код 1' {
+        $repo = New-GoodRepo 'disabled-has-set'
+        Add-Content -LiteralPath (Join-Path $repo 'v8storagekit.yaml') -Encoding UTF8 `
+            -Value "      VND: { truth: vendor, dump: { from: dev }, enabled: false, reason: 'сховища ще немає' }"
+        Add-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/v8project.yaml') -Encoding UTF8 `
+            -Value (@('  - name: vnd', '    type: EXTENSION', "    path: 'cfe/vnd'") -join "`n")
+        New-Item -ItemType Directory -Force -Path (Join-Path $repo 'Alpha_SMB/cfe/vnd') | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/cfe/vnd/Configuration.xml') -Encoding UTF8 -NoNewline -Value (New-KitFakeConfigurationXml -Name 'vnd')
+        $r = Invoke-Check -Repo $repo
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -Match ([regex]::Escape("[i] Alpha_SMB/VND: джерело вимкнене в маніфесті (enabled: false) — причина з маніфесту: `"сховища ще немає`""))
+        $r.Output | Should -Match ([regex]::Escape("[-] Alpha_SMB/VND: вимкнене джерело має source-set 'vnd' у Alpha_SMB/v8project.yaml"))
+        # Ключ заявлений — undeclared-source мовчить (у парі зі ствердженнями вище: старий розбирач відкинув би enabled).
+        $r.Output | Should -Not -BeLike "*source-set 'vnd'*немає в маніфесті*"
+    }
+
     # .gitignore реального репозиторію мав рядок
     # v8project.local.yaml (Уніки), але не мав v8storagekit.local.yaml (kit) — накладка
     # показувалась як ?? і застейджилась би першим же git add -A.

@@ -814,6 +814,134 @@ fn undeclared_source_set_is_a_warning_per_set() {
     assert_eq!(r.code, 0);
 }
 
+/// `v8project.yaml` воркспейсу з довільними `(name, path)` source-set (тип CONFIGURATION).
+fn write_project(root: &Path, ws: &str, sets: &[(&str, &str)]) {
+    let dir = root.join(ws);
+    std::fs::create_dir_all(&dir).unwrap();
+    let list: Vec<String> = sets
+        .iter()
+        .map(|(n, p)| format!("  - {{ name: {n}, type: CONFIGURATION, path: '{p}' }}\n"))
+        .collect();
+    std::fs::write(
+        dir.join("v8project.yaml"),
+        format!(
+            "providers: {{ push: designer, pull: designer, download: designer }}\nsource-set:\n{}",
+            list.concat()
+        ),
+    )
+    .unwrap();
+}
+
+// План B1, §5.1.3: вимкнене джерело — `[i] source-disabled` із санітизованою причиною і без проби сховища;
+// його source-set у `v8project.yaml` (ключ і `name:` у різному регістрі) — `error disabled-source-has-set`, код 1, а
+// `source-set-path-missing` для такого набору мовчить (рецепту з sync для нього немає).
+#[test]
+fn disabled_source_is_info_without_probe_and_its_declared_set_is_an_error() {
+    let tmp = TempDir::new("disabled");
+    let root = tmp.0.join("repo");
+    init_repo(&root, "main", true);
+    install_hooks(&root);
+    write_project(&root, "a", &[("cf", "cf")]);
+    std::fs::create_dir_all(root.join("a").join("cf")).unwrap();
+    write_manifest(&root, None, &[("a", &[("cf", "git")])]);
+    let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: git }\n      Off: { truth: storage, storage: { path: 'C:\\kit-off-probe-marker' }, enabled: false, reason: \"нема\\n<b>\" }\n";
+    std::fs::write(root.join("v8storagekit.yaml"), manifest).unwrap();
+    let (registry, _) = install_unica(&tmp, "user", None, "0.16.0", "0.18.1");
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    let f = by(&r, "source-disabled");
+    assert_eq!(f.len(), 1, "{:?}", r.findings);
+    assert_eq!(f[0].level, Level::Info);
+    assert_eq!(
+        f[0].message,
+        "a/Off: джерело вимкнене в маніфесті (enabled: false) — причина з маніфесту: \"нема &lt;b&gt;\". Сховище й дерево не перевіряються, sync його не дзеркалить."
+    );
+    // Проби каталогу сховища вимкненого джерела немає (у парі зі ствердженням вище).
+    assert!(
+        !r.findings
+            .iter()
+            .any(|x| x.message.contains("kit-off-probe-marker")),
+        "{:?}",
+        r.findings
+    );
+    assert!(by(&r, "disabled-source-has-set").is_empty());
+    assert_eq!(r.code, 0, "{:?}", r.findings);
+
+    // Набір вимкненого джерела оголошено (інший регістр, теки немає): error, код 1, path-missing для нього мовчить.
+    write_project(&root, "a", &[("cf", "cf"), ("off", "off")]);
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    let f = by(&r, "disabled-source-has-set");
+    assert_eq!(f.len(), 1, "{:?}", r.findings);
+    assert_eq!(f[0].level, Level::Error);
+    assert!(
+        f[0].message
+            .starts_with("a/Off: вимкнене джерело має source-set 'off' у a/v8project.yaml"),
+        "{}",
+        f[0].message
+    );
+    assert!(
+        by(&r, "source-set-path-missing").is_empty(),
+        "{:?}",
+        r.findings
+    );
+    assert_eq!(r.code, 1);
+}
+
+// План B1, §5.1.3: `source-set-path-missing` — warn на набір без теки (шлях не існує чи веде на файл) з рецептом за
+// `truth`; шлях нормалізовано (`./x/../ok` на наявну теку — знахідки немає). Похідний набір заявлений — без
+// `undeclared-source`, незаявлений — з ним.
+#[test]
+fn source_set_path_missing_gives_a_recipe_per_truth_and_normalizes_the_path() {
+    let tmp = TempDir::new("path-missing");
+    let root = tmp.0.join("repo");
+    init_repo(&root, "main", true);
+    write_project(
+        &root,
+        "a",
+        &[
+            ("st", "st"),
+            ("vd", "vd"),
+            ("dv", "dv"),
+            ("gt", "f.txt"),
+            ("ok", "./x/../ok"),
+            ("un", "un"),
+        ],
+    );
+    std::fs::create_dir_all(root.join("a").join("ok")).unwrap();
+    std::fs::write(root.join("a").join("f.txt"), "файл, не тека").unwrap();
+    write_manifest(&root, None, &[("a", &[("ok", "git")])]);
+    let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      st: { truth: storage, storage: { path: 'C:\\st' } }\n      vd: { truth: vendor, dump: { from: dev } }\n      dv: { truth: derived }\n      gt: { truth: git }\n      ok: { truth: git }\n";
+    std::fs::write(root.join("v8storagekit.yaml"), manifest).unwrap();
+    let (registry, _) = install_unica(&tmp, "user", None, "0.16.0", "0.18.1");
+    let r = run_check(&root, &opts(&registry)).unwrap();
+    let f = by(&r, "source-set-path-missing");
+    let find = |name: &str| {
+        let head = format!("a: тека source-set '{name}' ");
+        f.iter()
+            .find(|x| x.message.starts_with(&head))
+            .map(|x| x.message.clone())
+    };
+    assert_eq!(f.len(), 5, "{:?}", r.findings);
+    assert!(f.iter().all(|x| {
+        x.level == Level::Warn
+            && x.message
+                .contains("Уніка 0.16 відмовляє такий воркспейс цілком")
+    }));
+    for (name, recipe) in [
+        ("st", "перший kit sync -Source st -Apply"),
+        ("vd", "kit dump -Source vd -Apply"),
+        ("dv", "скрипт збірки проєкту"),
+        ("gt", "truth: git має лежати в репозиторії"),
+        ("un", "не заявлено в маніфесті"),
+    ] {
+        let m = find(name).unwrap_or_else(|| panic!("{name}: {:?}", r.findings));
+        assert!(m.contains(recipe), "{m}");
+    }
+    assert!(find("ok").is_none(), "{:?}", r.findings);
+    let undeclared = by(&r, "undeclared-source");
+    assert_eq!(undeclared.len(), 1, "{:?}", r.findings);
+    assert!(undeclared[0].message.contains("source-set 'un'"));
+}
+
 /// Зламаний `.git` вкладеного репозиторію всередині зовнішнього: git не мусить піднятись до зовнішнього й
 /// відповісти на його рефи — `main-branch` «не перевірено», код 3. Контроль: без `GIT_CEILING_DIRECTORIES`
 /// (`git::run`) той самий запит дає відповідь зовнішнього репозиторію.

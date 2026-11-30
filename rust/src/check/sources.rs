@@ -1,6 +1,10 @@
 // Перевірки одного джерела (`<воркспейс>/<ключ>`) у порядку PowerShell: `gitattributes`, `case-collision`,
 // `gitignore` (дерево), далі поставка вендора (`gitignore`, `supply`), `gitignore` vendor (правила й факт),
 // `storage-path`, `storage-branch`, `dump-from`, `config-name`.
+//
+// Стражі за `truth` (план B1, рішення 6): дерево `vendor` і похідного набору (`derived`) гітігноровано й не
+// відстежується — гілка `vendor_tree`; решта стражів (`-text`, регістр, `tree_not_ignored`, поставка, ім'я розширення)
+// — лише для дерев, що лежать у git (`storage`, `dump`, `git`).
 
 use super::Collector;
 use super::gitq::{has_head, ignored, query, slashed, text_unset};
@@ -37,25 +41,31 @@ pub(super) fn prefetch_storage_probes(c: &mut Collector, ctx: &Context, opts: &s
     }
 }
 
+/// Дерево джерела лежить у git (`storage`, `dump`, `git`); `vendor` і `derived` гітігноровано.
+fn tree_in_git(truth: Truth) -> bool {
+    matches!(truth, Truth::Storage | Truth::Dump | Truth::Git)
+}
+
 pub(super) fn check_source(c: &mut Collector, ctx: &Context, src: &Source) {
     let root = Path::new(&ctx.repo_root);
     let tag = format!("{}/{}", src.workspace, src.key);
+    let in_git = tree_in_git(src.truth);
 
-    // Усі дерева платформи, що потрапляють у git, — під -text. truth: vendor гітігноровано за визначенням,
-    // тож для нього інваріант інший (нижче).
-    if src.truth != Truth::Vendor {
+    // Усі дерева платформи, що потрапляють у git, — під -text. vendor і derived гітігноровано за визначенням,
+    // тож для них інваріант інший (нижче).
+    if in_git {
         gitattributes(c, root, &tag, src);
         case_collision(c, root, &tag, src);
         tree_not_ignored(c, root, &tag, src);
     }
 
-    // Поставка вендора основної конфігурації. Для vendor дерево ігнороване цілком (інваріант інший, нижче); для
-    // розширень і конфігурацій без підтримки `.bin` поставки не описує, і перевірки мовчать.
-    if src.type_name.eq_ignore_ascii_case("CONFIGURATION") && src.truth != Truth::Vendor {
+    // Поставка вендора основної конфігурації. Для vendor і derived дерево ігнороване цілком (інваріант інший,
+    // нижче); для розширень і конфігурацій без підтримки `.bin` поставки не описує, і перевірки мовчать.
+    if src.type_name.eq_ignore_ascii_case("CONFIGURATION") && in_git {
         supply_checks(c, ctx, &tag, src);
     }
 
-    if src.truth == Truth::Vendor {
+    if !in_git {
         vendor_tree(c, root, &tag, src);
     }
     if src.truth == Truth::Storage {
@@ -66,8 +76,8 @@ pub(super) fn check_source(c: &mut Collector, ctx: &Context, src: &Source) {
     if matches!(src.truth, Truth::Dump | Truth::Vendor) {
         dump_from(c, ctx, &tag, src);
     }
-    // Ім'я розширення однакове в трьох місцях. vendor не наш, його не звіряємо.
-    if src.type_name.eq_ignore_ascii_case("EXTENSION") && src.truth != Truth::Vendor {
+    // Ім'я розширення однакове в трьох місцях. vendor не наш, похідний будує проєкт — їх не звіряємо.
+    if src.type_name.eq_ignore_ascii_case("EXTENSION") && in_git {
         config_name(c, &tag, src);
     }
 }
@@ -151,9 +161,18 @@ fn tree_not_ignored(c: &mut Collector, root: &Path, tag: &str, src: &Source) {
     }
 }
 
-/// vendor — два РІЗНІ питання: ПРАВИЛА (дерево ігнорується) і ФАКТ (дерево не в індексі). Страж (ADR-0021 п. 2):
-/// збій git — error «не перевірено».
+/// Дерево поза git (`vendor`, `derived`) — два РІЗНІ питання: ПРАВИЛА (дерево ігнорується) і ФАКТ (дерево не в
+/// індексі). Страж (ADR-0021 п. 2): збій git — error «не перевірено». Текст називає `truth` джерела.
 fn vendor_tree(c: &mut Collector, root: &Path, tag: &str, src: &Source) {
+    let truth = src.truth.as_str();
+    let (what, lands) = if src.truth == Truth::Derived {
+        (
+            "похідне дерево",
+            "похідне дерево (його будує проєкт) потрапило б у git",
+        )
+    } else {
+        ("чужа конфігурація", "чужа конфігурація потрапила б у git")
+    };
     let probe = format!("{}/Configuration.xml", src.repo_path);
     let rules = ignored(root, &probe).and_then(|ok| {
         // Файл дерева в іншому регістрі може лишитися поза правилом.
@@ -168,7 +187,7 @@ fn vendor_tree(c: &mut Collector, root: &Path, tag: &str, src: &Source) {
             Level::Error,
             "gitignore",
             format!(
-                "{tag}: '{p}' не гітігноровано (truth: vendor) — чужа конфігурація потрапила б у git. Додайте в .gitignore рядок '{p}/**' (перевірка: git check-ignore).",
+                "{tag}: '{p}' не гітігноровано (truth: {truth}) — {lands}. Додайте в .gitignore рядок '{p}/**' (перевірка: git check-ignore).",
                 p = src.repo_path
             ),
         ),
@@ -186,7 +205,7 @@ fn vendor_tree(c: &mut Collector, root: &Path, tag: &str, src: &Source) {
             Level::Error,
             "gitignore",
             format!(
-                "{tag}: дерево '{p}' (truth: vendor) відстежується git — у ньому {} файл(ів), хоч чужа конфігурація не має потрапляти в репозиторій. Приберіть з індексу: git rm -r --cached -- '{p}'.",
+                "{tag}: дерево '{p}' (truth: {truth}) відстежується git — у ньому {} файл(ів), хоч {what} не має потрапляти в репозиторій. Приберіть з індексу: git rm -r --cached -- '{p}'.",
                 files.len(),
                 p = src.repo_path
             ),

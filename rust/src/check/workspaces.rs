@@ -1,9 +1,10 @@
 // Перевірки маніфесту й воркспейсів: `manifest` (зведення), `agent-base-required`, `main-branch`, `unique-keys`,
-// `undeclared-source`. Фільтр джерел за `truth` — лише через `config::Truth`.
+// `undeclared-source`, `source-disabled`, `disabled-source-has-set`, `source-set-path-missing`. Фільтр джерел за
+// `truth` — лише через `config::Truth`.
 
 use super::{Collector, Options, guards, hooks, local, selected_sources, sources};
 use crate::config::agent_base::InfobaseKind;
-use crate::config::manifest::Manifest;
+use crate::config::manifest::{Manifest, ManifestSource};
 use crate::config::{Context, Level, Truth, Workspace, yaml::eq_ci};
 use crate::storage_branch::{BranchState, branch_state};
 use std::path::Path;
@@ -36,6 +37,8 @@ pub(super) fn check(c: &mut Collector, ctx: &Context, manifest: &Manifest, opts:
             .find(|w| eq_ci(&w.path, &declared.path));
         if let Some(ws) = resolved {
             undeclared_sources(c, manifest, ws);
+            disabled_sources(c, ctx, ws, opts);
+            source_set_paths(c, manifest, ws);
             local::build_artifacts(c, ctx, ws);
         }
         guards::local_ignored(c, root, &declared.path);
@@ -245,6 +248,102 @@ fn undeclared_sources(c: &mut Collector, manifest: &Manifest, ws: &Workspace) {
                 name = set.name,
                 ty = set.type_name,
                 set_path = set.path,
+            ),
+        );
+    }
+}
+
+/// `source-disabled` (`[i]`): рядок на кожне вимкнене джерело воркспейсу — ключ і причина (уже санітизована
+/// префлайтом, у лапках). Проб сховища й стражів дерева для нього немає. `disabled-source-has-set` (`error`): вимкнене
+/// джерело, чий source-set оголошено у `v8project.yaml` (ключ і `name:` — без регістру) — інакше дерево набору
+/// лишилось би поза всіма стражами за `truth`, а `undeclared-source` мовчить, бо ключ заявлений.
+fn disabled_sources(c: &mut Collector, ctx: &Context, ws: &Workspace, opts: &Options) {
+    let source = opts.source.as_deref().filter(|s| !s.is_empty());
+    for d in ctx
+        .disabled_sources
+        .iter()
+        .filter(|d| d.workspace == ws.path)
+    {
+        if source.is_none_or(|s| eq_ci(&d.key, s)) {
+            c.add(
+                Level::Info,
+                "source-disabled",
+                format!(
+                    "{}/{}: джерело вимкнене в маніфесті (enabled: false) — причина з маніфесту: {}. Сховище й дерево не перевіряються, sync його не дзеркалить.",
+                    ws.path, d.key, d.reason
+                ),
+            );
+        }
+        if let Some(set) = ws
+            .project
+            .source_sets
+            .iter()
+            .find(|s| eq_ci(&s.name, &d.key))
+        {
+            c.add(
+                Level::Error,
+                "disabled-source-has-set",
+                format!(
+                    "{ws_path}/{key}: вимкнене джерело має source-set '{name}' у {ws_path}/v8project.yaml — дерево '{ws_path}/{set_path}' лишилось би поза стражами kit за truth (.gitattributes, .gitignore, регістр, поставка). Приберіть набір із {ws_path}/v8project.yaml або зніміть enabled: false з джерела у v8storagekit.yaml.",
+                    ws_path = ws.path,
+                    key = d.key,
+                    name = set.name,
+                    set_path = set.path,
+                ),
+            );
+        }
+    }
+}
+
+/// `source-set-path-missing` (`warn`): source-set `v8project.yaml`, чиєї теки немає (шлях не існує чи веде на файл;
+/// шлях уже нормалізовано читанням `v8project.yaml`). Уніка 0.16 відмовляє такий воркспейс цілком; стан легальний між
+/// кроками онбордингу, тому warn. Рецепт — за `truth` джерела з маніфесту; набір вимкненого джерела ловить
+/// `disabled-source-has-set`, тож тут його немає.
+fn source_set_paths(c: &mut Collector, manifest: &Manifest, ws: &Workspace) {
+    let declared: Vec<&ManifestSource> = manifest
+        .workspaces
+        .iter()
+        .find(|w| eq_ci(&w.path, &ws.path))
+        .map(|w| w.sources.iter().collect())
+        .unwrap_or_default();
+    for set in &ws.project.source_sets {
+        let owner = declared.iter().find(|s| eq_ci(&s.key, &set.name));
+        if owner.is_some_and(|s| !s.enabled) {
+            continue;
+        }
+        let what = format!(
+            "{}: тека source-set '{}' ('{}/{}')",
+            ws.path, set.name, ws.path, set.path
+        );
+        match std::fs::metadata(&set.full_path) {
+            Ok(m) if m.is_dir() => continue,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                c.unchecked("source-set-path-missing", &what, &e.to_string());
+                continue;
+            }
+        }
+        let recipe = match owner.map(|s| s.truth) {
+            None => "Набір не заявлено в маніфесті — заявіть його у v8storagekit.yaml з truth або приберіть із v8project.yaml.".to_string(),
+            Some(Truth::Storage) => format!(
+                "Дерево створить перший kit sync -Source {} -Apply; або приберіть набір із v8project.yaml і вимкніть джерело (enabled: false + reason).",
+                set.name
+            ),
+            Some(Truth::Vendor | Truth::Dump) => format!(
+                "Вивантажте дерево: kit dump -Source {} -Apply.",
+                set.name
+            ),
+            Some(Truth::Derived) => {
+                "Похідний набір будує скрипт збірки проєкту — запустіть його.".to_string()
+            }
+            Some(Truth::Git) => "Дерево truth: git має лежати в репозиторії — відновіть його з git чи створіть, або приберіть набір із v8project.yaml.".to_string(),
+        };
+        c.add(
+            Level::Warn,
+            "source-set-path-missing",
+            format!(
+                "{what} не існує або не є текою — Уніка 0.16 відмовляє такий воркспейс цілком (source_set.path_missing). {recipe}"
             ),
         );
     }
