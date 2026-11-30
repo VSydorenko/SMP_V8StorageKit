@@ -776,3 +776,81 @@ fn disabled_storage_source_prints_a_line_and_keeps_the_exit_code() {
     assert!(!out.contains('<') && !out.contains('>'), "{out}");
     assert_eq!(code_trap, code_without);
 }
+
+/// Репозиторій без помилок `check` (хуки, `.gitignore`, `.gitattributes`): `session-check` іде шляхом сигналів, а не
+/// «Сигнали не обчислювались». Воркспейс `a` з source-set `cf` (тека є).
+fn clean_repo(root: &Path) {
+    std::fs::create_dir_all(root.join("a").join("cf")).unwrap();
+    git(
+        root.parent().unwrap(),
+        &["init", "-q", "-b", "main", "repo"],
+    );
+    std::fs::write(
+        root.join("a").join("v8project.yaml"),
+        "providers: { push: designer, pull: designer, download: designer }\nsource-set:\n  - { name: cf, type: CONFIGURATION, path: cf }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".gitignore"),
+        "v8storagekit.local.yaml\nv8project.local.yaml\n",
+    )
+    .unwrap();
+    std::fs::write(root.join(".gitattributes"), "a/cf/** -text\n").unwrap();
+    let templates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("templates")
+        .join("githooks");
+    std::fs::create_dir_all(root.join(".githooks")).unwrap();
+    for name in ["pre-commit", "pre-merge-commit"] {
+        std::fs::copy(templates.join(name), root.join(".githooks").join(name)).unwrap();
+    }
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &[
+            "update-index",
+            "--chmod=+x",
+            "--",
+            ".githooks/pre-commit",
+            ".githooks/pre-merge-commit",
+        ],
+    );
+    git(root, &["commit", "-q", "-m", "init"]);
+    git(root, &["config", "core.hooksPath", ".githooks"]);
+}
+
+// Фінальне рев'ю B1: коли всі storage-джерела вимкнені (сховища ще немає, ADR-0022), рядок «у маніфесті немає»
+// суперечив би рядку «вимкнено:» — замість нього «увімкнених … немає». Без жодного storage-джерела — текст як був.
+#[test]
+fn only_disabled_storage_sources_are_not_reported_as_absent() {
+    let tmp = TempDir::new("only-disabled");
+    let root = tmp.0.join("repo");
+    clean_repo(&root);
+    let base = "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: git }\n";
+    let only_disabled = format!(
+        "{base}      Off: {{ truth: storage, storage: {{ path: 'C:\\st' }}, enabled: false, reason: r }}\n"
+    );
+    let (_, out) = run_session_check(&root, &only_disabled, None);
+    assert!(!out.contains("Сигнали не обчислювались"), "{out}");
+    assert!(
+        out.lines()
+            .any(|l| l == "- увімкнених джерел truth: storage немає."),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .any(|l| l == "вимкнено: Off — причина з маніфесту: \"r\""),
+        "{out}"
+    );
+    assert!(!out.contains("у маніфесті немає"), "{out}");
+
+    let (_, none) = run_session_check(&root, base, None);
+    assert!(!none.contains("Сигнали не обчислювались"), "{none}");
+    assert!(
+        none.lines()
+            .any(|l| l == "- джерел truth: storage у маніфесті немає."),
+        "{none}"
+    );
+    assert!(!none.contains("увімкнених"), "{none}");
+    assert!(!none.contains("вимкнено:"), "{none}");
+}

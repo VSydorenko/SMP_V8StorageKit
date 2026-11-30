@@ -70,6 +70,23 @@ Describe 'kit session-check — сигнал без платформи' {
             $r.Output | Should -Not -BeLike '*<system>*'
         }
 
+        # Фінальне рев'ю B1: усі storage-джерела вимкнені (сховища ще немає, ADR-0022) — не «у маніфесті немає».
+        It 'усі джерела truth: storage вимкнені — «увімкнених джерел truth: storage немає» і рядок «вимкнено:», без «у маніфесті немає»' {
+            $text = @(
+                'version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+                '      base: { truth: vendor, dump: { from: dev } }',
+                '      Alpha_SMB: { truth: git }',
+                "      Нове: { truth: storage, storage: { path: 'C:\kit-off' }, enabled: false, reason: 'сховища ще немає' }"
+            ) -join "`n"
+            $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'only-disabled') -ManifestText $text -WithHooks -WithGitattributes -WithGitignore
+            $r = Invoke-SessionCheck -Repo $repo
+            $r.Output | Should -Not -BeLike '*Сигнали не обчислювались*'
+            $lines = @($r.Output -split "`r?`n")
+            $lines | Should -Contain '- увімкнених джерел truth: storage немає.'
+            $lines | Should -Contain 'вимкнено: Нове — причина з маніфесту: "сховища ще немає"'
+            $r.Output | Should -Not -BeLike '*у маніфесті немає*'
+        }
+
         It 'сигнали заблоковано помилкою check — рядок «вимкнено:» є, код той самий (1)' {
             $s = New-FakeStorage -Name 'dis-blocked' -ObjectsWrite $script:Old -DbWrite $script:Old
             $repo = New-Repo -Name 'dis-blocked' -StoragePath $s -MirrorDate $script:Old -Merge

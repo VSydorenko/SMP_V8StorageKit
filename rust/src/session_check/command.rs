@@ -149,8 +149,12 @@ pub fn run(ctx: &Context, opts: &Options, out: &mut dyn Write) -> Result<i32, ch
         for w in &warns {
             put(out, &format!("[!] {}", w.message));
         }
-        if sources.is_empty() {
+        // Усі storage-джерела вимкнені (сховища ще немає, ADR-0022) — «у маніфесті немає» суперечило б рядкам
+        // «вимкнено:» нижче.
+        if sources.is_empty() && disabled.is_empty() {
             put(out, "- джерел truth: storage у маніфесті немає.");
+        } else if sources.is_empty() {
+            put(out, "- увімкнених джерел truth: storage немає.");
         }
     }
 
