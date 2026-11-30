@@ -975,4 +975,42 @@ Describe 'kit provision — набори поза джерелами конте�
         $r.ExitCode | Should -Be 1 -Because $r.Output
         $r.Output | Should -BeLike "*збігається з деревом джерела 'orphan'*"
     }
+
+    It 'vendor-основа плюс незаявлений набір: push лише розширення, ключа основи в push немає (фільтр vendor)' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+            @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'vendor' }
+            @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }
+            @{ Name = 'orphan'; Type = 'EXTENSION'; Path = 'orph/src' }) } }
+        $manifest = @('version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+            '      base: { truth: vendor, dump: { from: dev } }',
+            "      Alpha_SMB: { truth: storage, storage: { path: 'D:\no-such-storage2' } }") -join "`n"
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'vendor-orphan') -Workspaces $ws -ManifestText $manifest -WithGitignore -WithHooks
+        $dt = Join-Path $TestDrive 'vendor.dt'; Set-Content -LiteralPath $dt -Value 'dt'
+        $r = Invoke-Provision -Repo $repo -More @('-Template', $dt)
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $push = @(Get-PushSteps -Output $r.Output)
+        $push.Count | Should -Be 1 -Because $r.Output
+        $push[0] | Should -BeLike '*"sourceSet":"Alpha_SMB"*'
+        $r.Output | Should -Not -BeLike '*"sourceSet":"base"*'
+        $r.Output | Should -Not -BeLike '*"sourceSet":"orphan"*'
+    }
+
+    It 'вимкнене джерело з оголошеним набором: його набору серед push немає' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+            @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }
+            @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }
+            @{ Name = 'off'; Type = 'EXTENSION'; Path = 'off/src' }) } }
+        $manifest = @('version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+            "      base: { truth: storage, storage: { path: 'D:\no-such-storage' } }",
+            "      Alpha_SMB: { truth: storage, storage: { path: 'D:\no-such-storage2' } }",
+            "      off: { truth: storage, enabled: false, reason: 'вимкнено у тесті', storage: { path: 'D:\no-such-storage3' } }") -join "`n"
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'disabled-set') -Workspaces $ws -ManifestText $manifest -WithSupply -WithGitignore -WithHooks
+        $r = Invoke-Provision -Repo $repo
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $push = @(Get-PushSteps -Output $r.Output)
+        $push.Count | Should -Be 2 -Because $r.Output
+        $push[0] | Should -BeLike '*"sourceSet":"base"*'
+        $push[1] | Should -BeLike '*"sourceSet":"Alpha_SMB"*'
+        $r.Output | Should -Not -BeLike '*"sourceSet":"off"*'
+    }
 }
