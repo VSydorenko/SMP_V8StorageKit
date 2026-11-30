@@ -333,7 +333,7 @@ fn mode(out: &mut Vec<Outcome>, root: &Path, rel: &str, head: &Result<bool, Stri
                 format!("наявність HEAD для хука {rel}"),
                 reason.clone(),
             )),
-            Ok(true) => match query(root, &["ls-tree", "HEAD", "--", rel], &[0]) {
+            Ok(true) => match query(root, &["ls-tree", "HEAD", "--", &spec], &[0]) {
                 Ok(o) => {
                     if String::from_utf8_lossy(&o.stdout).starts_with("100644") {
                         out.push(finding(
