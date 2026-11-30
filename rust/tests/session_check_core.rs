@@ -702,3 +702,60 @@ fn json_dates_follow_powershell_convertto_json() {
     );
     assert_eq!(ticks::format_iso(base + 1), "2026-01-10T08:00:00.0000001Z");
 }
+
+/// Репозиторій з одним воркспейсом `a` (source-set `cf`) і маніфестом `manifest`; `session-check` текстом.
+fn run_session_check(root: &Path, manifest: &str, source: Option<&str>) -> (i32, String) {
+    std::fs::write(root.join("v8storagekit.yaml"), manifest).unwrap();
+    let ctx = kit::config::preflight(root, kit::config::Mode::Check).unwrap();
+    let opts = kit::session_check::command::Options {
+        check: kit::check::Options {
+            workspace: None,
+            source: source.map(str::to_string),
+            registry: root.join("no-such-registry.json"),
+            runner: None,
+        },
+        as_json: false,
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let code = kit::session_check::command::run(&ctx, &opts, &mut out).unwrap();
+    (code, String::from_utf8(out).unwrap())
+}
+
+// План B1, рішення 7 / спека §5.1.3а: вимкнене джерело `truth: storage` — рядок «вимкнено: …» із санітизованою
+// причиною й на шляху, де сигнали заблоковано помилкою `check` (тут — хуки не встановлено); вимкнене джерело іншого
+// `truth` рядка не дає; `-Source` іншого джерела рядок прибирає; код виходу той самий, що без вимкнених джерел.
+#[test]
+fn disabled_storage_source_prints_a_line_and_keeps_the_exit_code() {
+    let tmp = TempDir::new("disabled");
+    let root = tmp.0.join("repo");
+    std::fs::create_dir_all(root.join("a").join("cf")).unwrap();
+    git(&tmp.0, &["init", "-q", "-b", "main", "repo"]);
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    std::fs::write(
+        root.join("a").join("v8project.yaml"),
+        "providers: { push: designer, pull: designer, download: designer }\nsource-set:\n  - { name: cf, type: CONFIGURATION, path: cf }\n",
+    )
+    .unwrap();
+    let base = "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\st' } }\n";
+    let with_disabled = format!(
+        "{base}      Off: {{ truth: storage, storage: {{ path: 'C:\\kit-off-probe-marker' }}, enabled: false, reason: \"нема\\n<b>\" }}\n      G: {{ truth: git, enabled: false, reason: r }}\n"
+    );
+    let (code_without, out_without) = run_session_check(&root, base, None);
+    let (code, out) = run_session_check(&root, &with_disabled, None);
+    assert!(
+        out.contains("Сигнали не обчислювались"),
+        "шлях із заблокованими сигналами: {out}"
+    );
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("вимкнено:")).collect();
+    assert_eq!(
+        lines,
+        ["вимкнено: Off — причина з маніфесту: \"нема &lt;b&gt;\""],
+        "{out}"
+    );
+    assert!(!out.contains("kit-off-probe-marker"), "{out}");
+    assert!(!out_without.contains("вимкнено:"), "{out_without}");
+    assert_eq!(code, code_without);
+    // -Source іншого джерела — рядка вимкненого немає.
+    let (_, only_cf) = run_session_check(&root, &with_disabled, Some("cf"));
+    assert!(!only_cf.contains("вимкнено:"), "{only_cf}");
+}
