@@ -29,7 +29,7 @@ Unica не вміє: сховища, дамп із живої бази, база
 | «розгорни / перезбери базу агента» | `v8storagekit:infobase-agent` | `kit provision [-Apply]` |
 | «звір git зі сховищем» | `v8storagekit:storage-verify` | `kit verify [-Ref X] [-Apply]` |
 | «підключи репозиторій / воркспейс / джерело», «переведи репозиторій на маніфест» | `v8storagekit:onboarding` | `kit check`, `kit install-hooks [-Apply]` |
-| Уніка не бачить потрібної теки (немає в `unica.view {}`, тека поза сесією) | `v8storagekit:1c-unica` (`references/unica-folders.md`) | — |
+| Уніка не бачить потрібної теки (немає в `unica.view {}`, тека поза сесією) | `v8storagekit:1c-unica` (`${CLAUDE_PLUGIN_ROOT}/skills/1c-unica/references/unica-folders.md`) | — |
 
 ### Процес розробки (обговорення → спека → план → виконання → приймання)
 
