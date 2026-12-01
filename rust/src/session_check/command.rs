@@ -1,10 +1,13 @@
 // `kit session-check`: дешевий сигнал для старту сесії — без платформи, без ліцензії, без мережі, без запису.
-// Спершу повний `check` тим самим контекстом (`check::run`, нічого не друкуючи): error поза
+// Читання сховищ джерел `truth: storage` стартують першими, разом (`start_reading`, кожне зі стелею 5 с), і лише
+// потім — повний `check` тим самим контекстом (`check::run`, нічого не друкуючи). Причина порядку: `check` сам
+// пробує каталог сховища зі своєю стелею, і на недосяжному хості дві послідовні стелі склались би в дві (#186);
+// так вони перекриваються, і недоступне сховище коштує одну стелю. Помилки виклику — в колишньому порядку:
+// спершу `check`, потім вибір джерел (тоді читання не стартують). Error `check` поза
 // `check::MACHINE_STATE_CHECKS` — код 1 і сигнали не обчислюються (на `storage/*` з чужим комітом дата дзеркала
-// нічого не означає); знахідки стану машини (Уніка, її раннер) сигналів не блокують і друкуються поряд із ними.
-// Далі для кожного джерела `truth: storage` — сигнал (`signal::compute`): усі читання сховищ стартують разом
-// (`start_reading`, кожне зі стелею 5 с), а рядок джерела друкується, щойно його читання готове, у порядку
-// маніфесту; `next:` — останнім.
+// нічого не означає), запущені читання не чекаються; знахідки стану машини (Уніка, її раннер) сигналів не блокують і
+// друкуються поряд із ними. Далі для кожного джерела — сигнал (`signal::compute`): рядок джерела друкується, щойно
+// його читання готове, у порядку маніфесту; `next:` — останнім.
 //
 // Коди (ADR-0021 п. 2, пріоритет 1 > 3 > 4 > 0): 1 — блокувальна помилка `check` чи `GitProblem` джерела;
 // 3 — `partial-read` джерела або `check` дав «не перевірено» (стан не зелений); 4 — є крок (`NewInStorage` чи
@@ -78,7 +81,37 @@ fn disabled_line(d: &DisabledSource) -> String {
 
 /// Виконує команду: друкує в `out`, повертає код виходу. `Err` — лише помилка виклику (код 2).
 pub fn run(ctx: &Context, opts: &Options, out: &mut dyn Write) -> Result<i32, check::UsageError> {
-    let report = check::run(ctx, &opts.check)?;
+    run_with(ctx, opts, out, check::run, start_reading)
+}
+
+/// `run` зі швом: `check` і старт читання сховища задає викликач (тест підставляє проби, що висять).
+#[doc(hidden)]
+pub fn run_with<C, S>(
+    ctx: &Context,
+    opts: &Options,
+    out: &mut dyn Write,
+    check_run: C,
+    start: S,
+) -> Result<i32, check::UsageError>
+where
+    C: FnOnce(&Context, &check::Options) -> Result<check::Report, check::UsageError>,
+    S: Fn(&str) -> PendingReading,
+{
+    let selected = select_sources(
+        ctx,
+        opts.check.workspace.as_deref(),
+        opts.check.source.as_deref(),
+        &[Truth::Storage],
+    );
+    // Усі читання стартують разом, до `check` і до першого очікування: стеля кожного рахується від його старту.
+    let pending: Vec<PendingReading> = match &selected {
+        Ok(sources) => sources
+            .iter()
+            .map(|s| start(s.storage_path.as_deref().unwrap_or("")))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    let report = check_run(ctx, &opts.check)?;
     let is_machine = |f: &crate::config::Finding| MACHINE_STATE_CHECKS.contains(&f.check.as_str());
     let errors: Vec<_> = report
         .findings
@@ -121,18 +154,7 @@ pub fn run(ctx: &Context, opts: &Options, out: &mut dyn Write) -> Result<i32, ch
         return Ok(1);
     }
 
-    let sources = select_sources(
-        ctx,
-        opts.check.workspace.as_deref(),
-        opts.check.source.as_deref(),
-        &[Truth::Storage],
-    )
-    .map_err(check::UsageError)?;
-    // Усі читання стартують разом, до першого очікування: стеля кожного рахується від його старту.
-    let pending: Vec<PendingReading> = sources
-        .iter()
-        .map(|s| start_reading(s.storage_path.as_deref().unwrap_or("")))
-        .collect();
+    let sources = selected.map_err(check::UsageError)?;
 
     if !opts.as_json {
         put(out, &header(ctx));

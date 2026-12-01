@@ -887,3 +887,138 @@ fn only_disabled_storage_sources_are_not_reported_as_absent() {
     assert!(!none.contains("увімкнених"), "{none}");
     assert!(!none.contains("вимкнено:"), "{none}");
 }
+
+// #186: читання сховищ стартують до `check`, тож проба каталогу сховища в `check` і читання сховища — стелі, що
+// перекриваються, а не дві послідовні. Обидва шви висять довше за стелю; сума — одна стеля плюс запас на сам
+// `check` (git, файли). На старому порядку (`check`, потім читання) шлях сигналів коштував дві стелі. На
+// блокувальному шляху запущені читання не чекаються: там `check` короткий, а стеля читання довга — очікування
+// читань дало б стелю читання замість короткого `check`.
+#[test]
+fn storage_reading_overlaps_the_check_probe_ceiling_instead_of_adding_to_it() {
+    const CEIL: Duration = Duration::from_secs(2);
+    const SLACK: Duration = Duration::from_millis(1500);
+    const SHORT_CHECK: Duration = Duration::from_millis(500);
+    const LONG_READ: Duration = Duration::from_secs(6);
+    let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\kit-186-no-such' } }\n";
+    let opts = kit::session_check::command::Options {
+        check: kit::check::Options {
+            workspace: None,
+            source: None,
+            registry: PathBuf::from("C:\\kit-186-no-such-registry.json"),
+            runner: None,
+        },
+        as_json: false,
+    };
+    let measure = |root: &Path, check_sleep: Duration, read_ceiling: Duration| {
+        std::fs::write(root.join("v8storagekit.yaml"), manifest).unwrap();
+        let ctx = kit::config::preflight(root, kit::config::Mode::Check).unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let started = Instant::now();
+        let code = kit::session_check::command::run_with(
+            &ctx,
+            &opts,
+            &mut out,
+            |c, o| {
+                std::thread::sleep(check_sleep);
+                kit::check::run(c, o)
+            },
+            |p| {
+                start_reading_with(p, read_ceiling, move |p| {
+                    std::thread::sleep(read_ceiling * 4);
+                    read_storage(p)
+                })
+            },
+        )
+        .unwrap();
+        (started.elapsed(), code, String::from_utf8(out).unwrap())
+    };
+
+    let tmp = TempDir::new("overlap");
+    let clean = tmp.0.join("repo");
+    clean_repo(&clean);
+    let (took, _, out) = measure(&clean, CEIL, CEIL);
+    assert!(!out.contains("Сигнали не обчислювались"), "{out}");
+    assert!(
+        out.contains("- cf: "),
+        "рядок джерела на шляху сигналів: {out}"
+    );
+    assert!(
+        took < CEIL + SLACK,
+        "шлях сигналів: {took:?} — стелі склались, а мали перекритися (стеля {CEIL:?}, запас {SLACK:?})"
+    );
+
+    let blocked_dir = TempDir::new("overlap-blocked");
+    let blocked = blocked_dir.0.join("repo");
+    std::fs::create_dir_all(blocked.join("a").join("cf")).unwrap();
+    git(&blocked_dir.0, &["init", "-q", "-b", "main", "repo"]);
+    git(&blocked, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    std::fs::write(
+        blocked.join("a").join("v8project.yaml"),
+        "providers: { push: designer, pull: designer, download: designer }\nsource-set:\n  - { name: cf, type: CONFIGURATION, path: cf }\n",
+    )
+    .unwrap();
+    let (took, code, out) = measure(&blocked, SHORT_CHECK, LONG_READ);
+    assert!(out.contains("Сигнали не обчислювались"), "{out}");
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        took < SHORT_CHECK + SLACK,
+        "блокувальний шлях чекав запущені читання: {took:?} (check {SHORT_CHECK:?}, стеля читання {LONG_READ:?})"
+    );
+}
+
+// #186: новий порядок не змінює порядку помилок виклику — помилка `check` іде першою; помилка вибору джерел — лише
+// коли `check` пройшов, і тоді жодне читання не стартує.
+#[test]
+fn usage_errors_keep_their_order_and_a_bad_source_starts_no_reading() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let tmp = TempDir::new("usage-order");
+    let root = tmp.0.join("repo");
+    clean_repo(&root);
+    std::fs::write(
+        root.join("v8storagekit.yaml"),
+        "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\st' } }\n",
+    )
+    .unwrap();
+    let ctx = kit::config::preflight(&root, kit::config::Mode::Check).unwrap();
+    let opts = kit::session_check::command::Options {
+        check: kit::check::Options {
+            workspace: None,
+            source: Some("Нема".to_string()),
+            registry: root.join("no-such-registry.json"),
+            runner: None,
+        },
+        as_json: false,
+    };
+    let started = AtomicUsize::new(0);
+    let start = |p: &str| {
+        started.fetch_add(1, Ordering::SeqCst);
+        start_reading_with(p, Duration::from_millis(100), read_storage)
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let from_check = kit::session_check::command::run_with(
+        &ctx,
+        &opts,
+        &mut out,
+        |_, _| Err(kit::check::UsageError("помилка check".to_string())),
+        start,
+    );
+    assert_eq!(from_check.unwrap_err().0, "помилка check");
+    let from_select = kit::session_check::command::run_with(
+        &ctx,
+        &opts,
+        &mut out,
+        |_, _| {
+            Ok(kit::check::Report {
+                findings: Vec::new(),
+                not_checked: Vec::new(),
+                code: 0,
+            })
+        },
+        start,
+    );
+    assert!(
+        from_select.unwrap_err().0.contains("Нема"),
+        "помилка вибору джерел"
+    );
+    assert_eq!(started.load(Ordering::SeqCst), 0, "читання не стартують");
+}
