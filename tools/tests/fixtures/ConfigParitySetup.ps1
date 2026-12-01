@@ -238,7 +238,10 @@ function script:Compare-ParityRun {
 #   KD-7 `File=` з префіксом пристрою чи адмінським ресурсом, ціль посилання не абсолютна — відмова «kit не може довести…»
 #   KD-8 порядок імен (DT-INF, «Є: …») не залежить від культури; дедуплікація за тим самим правилом
 #   KD-9 запис `sources` без значення — ім'я не друкується
-$script:KnownDifferences = 'KD-1', 'KD-2', 'KD-3', 'KD-4', 'KD-5', 'KD-6', 'KD-7', 'KD-8', 'KD-9'
+#   KD-10 `enabled` маніфесту — булеве лише в написанні YAML 1.2 core (`false`, `False`, `FALSE`); PowerShell
+#         (powershell-yaml, `[bool]::TryParse`) бере за булеве й `fAlSe`, Rust (`serde_yaml`) читає його рядком і
+#         відмовляє: рядок на місці `enabled` — помилка (план B1 2026-11-28, рішення 3), розширювати схему не варто
+$script:KnownDifferences = 'KD-1', 'KD-2', 'KD-3', 'KD-4', 'KD-5', 'KD-6', 'KD-7', 'KD-8', 'KD-9', 'KD-10'
 
 # Заголовок фікстури: рядки `#@ ключ: значення` на початку файла. Ключі: target (manifest|overlay|project|local),
 # check (знахідка PowerShell: manifest|overlay|workspace|source|agentBase|none), starts (початок її тексту; {path} —

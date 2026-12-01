@@ -334,6 +334,8 @@ mod tests {
                 storage_path: None,
                 storage_user: None,
                 dump_from: from.map(str::to_string),
+                enabled: true,
+                reason: None,
             }],
         }
     }

@@ -172,6 +172,43 @@ Describe 'kit check — інваріанти репозиторію-спожив
         $r.Output | Should -BeLike '*[!]*хук старту сесії: .claude/settings.json (hooks.SessionStart*); .claude/hooks/session-start.ps1. Тепер*'
     }
 
+    # План B1, інваріант 4: похідний набір (truth: derived) іде гілкою стража vendor, а не стражів дерев у git.
+    Context 'похідний набір (truth: derived)' {
+        BeforeAll {
+            function script:New-DerivedRepo([string]$Name) {
+                $repo = New-GoodRepo $Name
+                Add-Content -LiteralPath (Join-Path $repo 'v8storagekit.yaml') -Encoding UTF8 -Value '      Gen: { truth: derived }'
+                Add-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/v8project.yaml') -Encoding UTF8 `
+                    -Value (@('  - name: Gen', '    type: EXTENSION', "    path: 'cfe/gen'") -join "`n")
+                # Дерево будує проєкт: на диску, не в git.
+                New-Item -ItemType Directory -Force -Path (Join-Path $repo 'Alpha_SMB/cfe/gen') | Out-Null
+                Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/cfe/gen/Configuration.xml') -Encoding UTF8 -NoNewline -Value (New-KitFakeConfigurationXml -Name 'Інше')
+                $repo
+            }
+        }
+
+        It 'дерево з рядком .gitignore — жодної знахідки gitignore/gitattributes, без «має потрапляти в git» і -text; набір заявлений' {
+            $repo = New-DerivedRepo 'derived-ignored'
+            Add-Content -LiteralPath (Join-Path $repo '.gitignore') -Encoding UTF8 -Value 'Alpha_SMB/cfe/gen/**'
+            $r = Invoke-Check -Repo $repo
+            # Ствердне: маніфест із truth: derived розібрано, похідний набір у зведенні.
+            $r.Output | Should -Match 'джерел у перевірці \d+ \([^)]*derived: 1'
+            $r.ExitCode | Should -Be 0 -Because $r.Output
+            $r.Output | Should -Not -BeLike '*Alpha_SMB/Gen:*'
+            $r.Output | Should -Not -BeLike '*cfe/gen/** -text*'
+            $r.Output | Should -Not -BeLike '*має потрапляти в git*'
+            $r.Output | Should -Not -BeLike "*source-set 'Gen'*немає в маніфесті*"
+        }
+
+        It 'дерево без рядка .gitignore — текст стража vendor з truth: derived, код 1' {
+            $repo = New-DerivedRepo 'derived-not-ignored'
+            $r = Invoke-Check -Repo $repo
+            $r.ExitCode | Should -Be 1 -Because $r.Output
+            $r.Output | Should -Match ([regex]::Escape("[-] Alpha_SMB/Gen: 'Alpha_SMB/cfe/gen' не гітігноровано (truth: derived) — похідне дерево (його будує проєкт) потрапило б у git."))
+            $r.Output | Should -Not -BeLike '*має потрапляти в git*'
+        }
+    }
+
     It 'той самий ключ truth: storage у двох воркспейсах — код 1' {
         $two = [ordered]@{
             'A' = @{ Infobase = 'File=build/ib'; Sets = @(@{ Name = 'Shared'; Type = 'EXTENSION'; Path = 'cfe/src' }) }

@@ -95,6 +95,26 @@ Describe 'Preflight.psm1 — контекст команди з маніфест
         { Invoke-KitPreflight -RepoRoot $repo } | Should -Throw "*не відповідає жодному name: source-set*base, Alpha_SMB*"
     }
 
+    It 'вимкнене джерело без source-set — не зупинка: DisabledSources із санітизованою причиною, серед джерел і вибору його немає, -Source — зупинка з причиною' {
+        $text = @(
+            'version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+            '      base: { truth: vendor, dump: { from: dev } }',
+            "      Alpha_SMB: { truth: storage, storage: { path: 'C:\x' } }",
+            '      Нове: { truth: git, enabled: false, reason: "ще нема\n<b>" }'
+        ) -join "`n"
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'disabled') -ManifestText $text
+        $ctx = Invoke-KitPreflight -RepoRoot $repo
+        $ctx.Ok | Should -BeTrue
+        @($ctx.DisabledSources).Count | Should -Be 1
+        $ctx.DisabledSources[0].Workspace | Should -BeExactly 'Alpha_SMB'
+        $ctx.DisabledSources[0].Key | Should -BeExactly 'Нове'
+        $ctx.DisabledSources[0].Reason | Should -BeExactly '"ще нема &lt;b&gt;"'
+        @($ctx.Workspaces[0].Sources.Key) | Should -Be @('base', 'Alpha_SMB')
+        @(Select-KitSources -Context $ctx -Truth git).Count | Should -Be 0
+        $e = { Select-KitSources -Context $ctx -Source 'нове' } | Should -Throw -PassThru
+        $e.Exception.Message | Should -BeExactly "джерело 'Нове' вимкнене в маніфесті: `"ще нема &lt;b&gt;`""
+    }
+
     It '-Lenient збирає ВСІ проблеми, а не першу' {
         $text = @(
             'version: 1', 'product: Fake', 'workspaces:',

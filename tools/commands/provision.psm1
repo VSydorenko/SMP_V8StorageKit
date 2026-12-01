@@ -46,7 +46,8 @@ function Get-KitMissingOwnerSources {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Workspace)
 
-    foreach ($src in @($Workspace.Sources | Where-Object Type -eq 'CONFIGURATION')) {
+    # Похідний набір (truth: derived) власником не буває: його дерево збирає проєкт, а не дамп чи сховище.
+    foreach ($src in @($Workspace.Sources | Where-Object { $_.Type -eq 'CONFIGURATION' -and $_.Truth -ne 'derived' })) {
         if (@(Get-ChildItem -LiteralPath $src.FullPath -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) { $src }
     }
 }
@@ -66,7 +67,7 @@ function Get-KitAdoptedObjectCount {
     param([Parameter(Mandatory)]$Workspace)
 
     $total = 0
-    foreach ($src in @($Workspace.Sources | Where-Object Type -eq 'EXTENSION')) {
+    foreach ($src in @($Workspace.Sources | Where-Object { $_.Type -eq 'EXTENSION' -and $_.Truth -ne 'derived' })) {
         if (-not (Test-Path -LiteralPath $src.FullPath -PathType Container)) { continue }
         foreach ($file in @(Get-ChildItem -LiteralPath $src.FullPath -Recurse -File -Filter '*.xml' -ErrorAction SilentlyContinue)) {
             $total += @(Select-String -LiteralPath $file.FullName -Pattern 'ObjectBelonging>Adopted' -SimpleMatch -ErrorAction SilentlyContinue).Count
@@ -191,7 +192,11 @@ function Get-KitProvisionSteps {
     if ($Kind -eq 'file-empty') {
         if ($Fitness.Fit) {
             $steps.Add((Format-KitUnicaRun -Op 'infobase.create' -Arguments ([ordered]@{})))
-            $steps.Add((Format-KitUnicaRun -Op 'push' -Arguments ([ordered]@{})))
+            # Без наборів поза джерелами контексту — голий push {} (як було); інакше push не береться за всі набори
+            # воркспейсу, а іде явним sourceSet на кожен набір-джерело, без force (база щойно створена).
+            if ($null -ne $PushSets) {
+                foreach ($set in $PushSets) { $steps.Add((Format-KitUnicaRun -Op 'push' -Arguments ([ordered]@{ sourceSet = $set }))) }
+            } else { $steps.Add((Format-KitUnicaRun -Op 'push' -Arguments ([ordered]@{}))) }
         } else {
             $steps.Add($NextKitStep)
         }
@@ -313,9 +318,20 @@ function Get-KitProvisionPlan {
     # Основа truth: vendor: ні Уніка, ні kit не вантажать її в базу — вона приходить разом з базою
     # (.dt чи наявна серверна). Порожня база kit/infobase.create → push основи тут глухий кут: зупинка з рецептом.
     $vendorBases = @($ws.Sources | Where-Object { $_.Type -eq 'CONFIGURATION' -and $_.Truth -eq 'vendor' })
+    # Набори поза джерелами контексту: source-set v8project.yaml, чиїх ключів немає серед джерел (вимкнене джерело,
+    # незаявлений набір), і похідні набори (truth: derived). `push` без sourceSet бере ВСІ набори воркспейсу,
+    # тож за наявності таких кроки push — з явним sourceSet лише наборів-джерел (CONFIGURATION першим).
+    $contextKeys = @($ws.Sources | ForEach-Object { $_.Key })
+    $outsideSets = @($ws.Project.SourceSets | Where-Object { $contextKeys -notcontains $_.Name })
+    $derivedSources = @($ws.Sources | Where-Object Truth -eq 'derived')
     $pushSets = $null
-    if ($vendorBases.Count -gt 0) {
+    if ($outsideSets.Count -gt 0 -or $derivedSources.Count -gt 0) {
+        $loadable = @($ws.Sources | Where-Object { $_.Truth -notin 'vendor', 'derived' })
+        $pushSets = @(@($loadable | Where-Object Type -eq 'CONFIGURATION') + @($loadable | Where-Object Type -eq 'EXTENSION') | ForEach-Object { $_.Key })
+    } elseif ($vendorBases.Count -gt 0) {
         $pushSets = @($ws.Sources | Where-Object Type -eq 'EXTENSION' | ForEach-Object { $_.Key })
+    }
+    if ($vendorBases.Count -gt 0) {
         if (-not $wsTemplate -and $ab.Kind -eq 'file') {
             throw ("Воркспейс '$($ws.Path)': основа '$($vendorBases[0].Key)' має truth: vendor, а бази агента немає. " +
                    'База агента для воркспейсу з основою vendor — з .dt (kit provision -Template <шлях>.dt, крок infobase.restore) або наявна серверна (-ServerBase Existing); ' +
@@ -354,11 +370,13 @@ function Get-KitProvisionPlan {
     # Тож workPath, що дорівнює кореню набору, лежить у ньому чи містить його, відхиляється ДО будь-якої дії.
     # У повідомлення — лише шляхи відносно воркспейсу (значення конфігу поза ними не друкуємо).
     $agentWorkFull = [System.IO.Path]::GetFullPath($agentWork).TrimEnd('\', '/')
-    foreach ($setSrc in @($ws.Sources)) {
+    # Усі source-set v8project.yaml, не лише джерела контексту: тека бази агента не може лягти в дерево
+    # похідного, вимкненого чи незаявленого набору — provision її створює й видаляє.
+    foreach ($setSrc in @($ws.Project.SourceSets)) {
         $setFull = [System.IO.Path]::GetFullPath($setSrc.FullPath).TrimEnd('\', '/')
         $sep = [System.IO.Path]::DirectorySeparatorChar
         if (($agentWorkFull -eq $setFull) -or $agentWorkFull.StartsWith($setFull + $sep, [System.StringComparison]::OrdinalIgnoreCase) -or $setFull.StartsWith($agentWorkFull + $sep, [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw ("workPath у v8project.yaml воркспейсу '$($ws.Path)' збігається з деревом джерела '$($setSrc.Key)', лежить у ньому чи над ним — " +
+            throw ("workPath у v8project.yaml воркспейсу '$($ws.Path)' збігається з деревом джерела '$($setSrc.Name)', лежить у ньому чи над ним — " +
                    'робоча тека агента не може перетинатися з вихідниками. Рішення за людиною: workPath у v8project.yaml — окрема тека воркспейсу поза деревами джерел (типово build).')
         }
     }

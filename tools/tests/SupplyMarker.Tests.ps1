@@ -81,4 +81,16 @@ Describe 'kit supply-marker (колишній режим -MarkerOnly коман�
         $r.ExitCode | Should -Be 0
         $r.Output | Should -BeLike '*вже відповідає .bin*'
     }
+    It 'похідний набір — код 1: позначки поставки не буває (навіть коли набір типу CONFIGURATION)' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
+            @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }
+            @{ Name = 'genCf'; Type = 'CONFIGURATION'; Path = 'gen/cf'; Truth = 'derived' }) } }
+        $manifest = @('version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+            "      base: { truth: storage, storage: { path: 'D:\no-such-storage' } }", '      genCf: { truth: derived }') -join "`n"
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'mo-derived') -Workspaces $ws -ManifestText $manifest -WithSupply -WithGitignore -WithHooks
+        $r = Run -Repo $repo -More @('-Source', 'genCf', '-Apply')
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -BeLike '*похідний набір: позначки поставки не буває*'
+        $r.Output | Should -Not -BeLike '*буває лише в наборі CONFIGURATION*'
+    }
 }

@@ -1,6 +1,6 @@
 #@ target: manifest
 #@ check: manifest
-#@ starts: Маніфест {path}, воркспейс 'Alpha_SMB', джерело 'base' — truth: 'nothing' невідомий. Дозволені: storage, dump, vendor, git.
+#@ starts: Маніфест {path}, воркспейс 'Alpha_SMB', джерело 'base' — truth: 'nothing' невідомий. Дозволені: storage, dump, vendor, git, derived.
 version: 1
 product: Fake
 workspaces:

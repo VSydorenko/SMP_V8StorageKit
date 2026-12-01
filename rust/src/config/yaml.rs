@@ -15,6 +15,11 @@
 // `Null` (порожній рядок, як у PowerShell). Вимір зроблено на `serde_yaml` 0.9.34.
 // Відмінність від PowerShell: там значення `0123`, `1.0`, `1e3` стають числом (`123`, `1`, `1000`) — Rust дає текст.
 //
+// Булевий скаляр без лапок (`true`, `False`, … — схема YAML 1.2 core у `serde_yaml`) несе в дереві мітку `BOOL_TAG`
+// поверх того самого вихідного тексту: рядкові поля читають текст (`ps_string`), а поле, що мусить бути булевим
+// (`enabled` маніфесту), відрізняє `false` від рядка `"false"` (`get_bool`). Тег із файла мітки не підробить: її ставить
+// лише гілка `Value::Bool` типового дерева (`TextSeed`), а тегований вузол туди не потрапляє.
+//
 // Дерево нормалізоване під PowerShell: ключі мап — рядки, мапа тримає порядок файла, ключі, що відрізняються лише
 // регістром, зливаються (PowerShell тримає дерево в `OrderedDictionary` без регістру: перший запис задає місце,
 // ім'я й значення — останній; вимір 2026-11-24: `A: 1` і `a: 2` дають ключ `a`). Пошук за ключем — без регістру. Тег (`!x`) у значенні чи ключі — відмова з місцем (рядок, колонка) без тексту тега й значення (відома відмінність).
@@ -28,6 +33,7 @@ use serde::Deserialize;
 use serde::de::{
     DeserializeSeed, Deserializer, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor,
 };
+use serde_yaml::value::{Tag, TaggedValue};
 use serde_yaml::{Mapping, Number, Value};
 use std::collections::HashMap;
 use std::fmt;
@@ -212,6 +218,9 @@ enum TextFail {
 /// Мітка внутрішньої помилки «тег»: у текст для людини не йде.
 const TAG_MARK: &str = "kit-yaml-tag";
 
+/// Мітка булевого скаляра в дереві тексту (див. шапку модуля).
+const BOOL_TAG: &str = "kit-bool";
+
 /// Читає вузол із тегом: `serde_yaml` повідомляє `visit_enum` лише для тегованого вузла, і помилка дістає місце цього
 /// вузла (власна помилка без читання вузла місця не мала б).
 struct TagFail;
@@ -246,9 +255,13 @@ impl<'de> DeserializeSeed<'de> for TextSeed<'_> {
             Value::Sequence(shape) => d.deserialize_seq(SeqShape(shape)),
             Value::Null => d.deserialize_any(IgnoredAny).map(|_| Value::Null),
             Value::Tagged(_) => TagFail.deserialize(d),
-            Value::Bool(_) | Value::Number(_) | Value::String(_) => {
-                String::deserialize(d).map(Value::String)
-            }
+            Value::Bool(_) => String::deserialize(d).map(|text| {
+                Value::Tagged(Box::new(TaggedValue {
+                    tag: Tag::new(BOOL_TAG),
+                    value: Value::String(text),
+                }))
+            }),
+            Value::Number(_) | Value::String(_) => String::deserialize(d).map(Value::String),
         }
     }
 }
@@ -303,10 +316,11 @@ impl<'de> Visitor<'de> for SeqShape<'_> {
     }
 }
 
-/// Ключі мап → рядки, ключі без урахування регістру зливаються, теги знімаються. `None` — ключ не скаляр
-/// (у PowerShell такий вузол не має `.Value`, і розбір падає).
+/// Ключі мап → рядки, ключі без урахування регістру зливаються, теги знімаються (крім мітки булевого скаляра).
+/// `None` — ключ не скаляр (у PowerShell такий вузол не має `.Value`, і розбір падає).
 fn normalize(value: Value) -> Option<Value> {
     match value {
+        Value::Tagged(t) if t.tag == BOOL_TAG => Some(Value::Tagged(t)),
         Value::Tagged(t) => normalize(t.value),
         Value::Sequence(items) => items
             .into_iter()
@@ -403,13 +417,32 @@ pub fn get_string(map: &Mapping, key: &str) -> String {
 }
 
 /// Значення рядкового поля: вихідний текст скаляра, `null` — порожній рядок. Після `text_tree` скаляр у дереві — лише
-/// `String` чи `Null` (число, булеве й тег сюди не доходять: скаляри прочитано як рядки, тег — відмова). Список і мапа
+/// `String`, `Null` чи булевий скаляр під міткою `BOOL_TAG` з тим самим вихідним текстом (число й тег із файла сюди не
+/// доходять: скаляри прочитано як рядки, тег — відмова). Список і мапа
 /// на місці рядкового поля відхиляє `assert_scalar` (і `storages.*` — власна перевірка накладки) раніше за читання, тож
 /// їхнього рядкового подання немає (відмінності від PowerShell — KD-3 і KD-5 у тесті паритету); сюди вони давали б порожньо.
 pub fn ps_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
+        Value::Tagged(t) if t.tag == BOOL_TAG => ps_string(&t.value),
         _ => String::new(),
+    }
+}
+
+/// Значення булевого поля: `Some` лише для булевого скаляра YAML без лапок (`true`/`false` у написанні схеми
+/// YAML 1.2 core: `True`, `FALSE`, …). Рядок у лапках (`"false"`), число, `null`, список, мапа чи відсутній ключ —
+/// `None`: поле, що мусить бути булевим, рядком не підміняється.
+pub fn get_bool(map: &Mapping, key: &str) -> Option<bool> {
+    let Some(Value::Tagged(t)) = get(map, key) else {
+        return None;
+    };
+    if t.tag != BOOL_TAG {
+        return None;
+    }
+    match ps_string(&t.value).to_lowercase().as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
     }
 }
 

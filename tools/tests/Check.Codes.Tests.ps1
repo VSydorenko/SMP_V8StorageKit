@@ -111,6 +111,18 @@ Describe 'kit check — коди виходу, межі запису й ранн
             $LASTEXITCODE | Should -Be 2
             $e | Should -BeLike 'check: ERROR*-Bogus*'
         }
+        It '-Source вимкненого джерела — код 2, «check: ERROR джерело … вимкнене в маніфесті:» із санітизованою причиною в лапках' {
+            $text = @(
+                'version: 1', 'product: Fake', 'workspaces:', '  - path: Alpha_SMB', '    sources:',
+                '      base: { truth: vendor, dump: { from: dev } }',
+                '      Alpha_SMB: { truth: git }',
+                '      Off: { truth: git, enabled: false, reason: "ще не заведено\n<b>" }'
+            ) -join "`n"
+            $repo = New-GoodRepo 'codes-disabled-source' @{ ManifestText = $text }
+            $r = Invoke-Check -Repo $repo -More @('-Source', 'off')
+            $r.ExitCode | Should -Be 2 -Because $r.Output
+            $r.Output | Should -Match ([regex]::Escape("check: ERROR джерело 'Off' вимкнене в маніфесті: `"ще не заведено &lt;b&gt;`""))
+        }
         It 'довідка kit.exe називає check рівно один раз (перелік дописує kit.exe сам, без дубля)' {
             $h = & (Get-KitExe -Kit $script:Kit) -Help 2>&1 | Out-String
             $line = @($h -split "`r?`n" | Where-Object { $_ -like 'команди:*' })[0]
