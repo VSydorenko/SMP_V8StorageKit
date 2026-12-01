@@ -4,6 +4,32 @@ Set-StrictMode -Version Latest
 # Командний модуль нічого не імпортує сам: lib-модулі вже завантажив kit.ps1 у порядку
 # module-order.txt (docs/follow-ups.md §5).
 
+function Select-KitAdoptNonSupply {
+    <#
+    .SYNOPSIS
+        Прибирає із записів git status ті, що стосуються лише поставки вендора (#59). Фільтр лише ЗВУЖУЄ.
+    .DESCRIPTION
+        Поставка (.cf) живе поза git й не знищується заміною дерева (Clear-KitTreeExceptSupply), тож у
+        резервній копії вона зайва (0,5-1,1 ГБ), а в рішенні «лише ancestry» не має робити дерево «брудним».
+        Шлях запису — відносно кореня репозиторію; для Test-KitSupplyRelativePath його перераховано
+        відносно кореня дерева джерела. Запис відкидається, лише коли ВСІ його шляхи (Path і OldPath
+        для R/C) лежать у дереві джерела й є поставкою; решта лишається без змін.
+    #>
+    [CmdletBinding()]
+    param([AllowEmptyCollection()][object[]]$Records = @(), [Parameter(Mandatory)][string]$RepoPath)
+    $prefix = (($RepoPath -replace '\\', '/').TrimEnd('/')) + '/'
+    $isSupply = {
+        param([string]$P)
+        $n = $P -replace '\\', '/'
+        $n.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+            (Test-KitSupplyRelativePath -RelativePath $n.Substring($prefix.Length))
+    }
+    foreach ($r in @($Records)) {
+        $paths = @($r.Path, $r.OldPath) | Where-Object { $_ }
+        if (@($paths | Where-Object { -not (& $isSupply $_) }).Count -gt 0) { $r }
+    }
+}
+
 function Invoke-KitAdopt {
     <#
     .SYNOPSIS
@@ -98,7 +124,7 @@ function Invoke-KitAdopt {
         $ancestryOnly = $false
         if ($equalToMirror) {
             $isAnc = Invoke-KitGitProcess -RepoRoot $root -Arguments @('merge-base', '--is-ancestor', $mirror, 'HEAD')
-            $dirtyEq = @(Get-KitDirtyRecords -RepoRoot $root -RepoPath $src.RepoPath)
+            $dirtyEq = @(Select-KitAdoptNonSupply -Records @(Get-KitDirtyRecords -RepoRoot $root -RepoPath $src.RepoPath) -RepoPath $src.RepoPath)
             if ($isAnc.ExitCode -eq 0 -and $dirtyEq.Count -eq 0) {
                 if ($Apply) { Write-Host '  Дерево вже збігається з дзеркалом — заміняти нічого.' -ForegroundColor DarkGray }
                 else { Write-Host '  Дерево вже збігається з дзеркалом.' -ForegroundColor DarkGray }
@@ -186,7 +212,7 @@ function Invoke-KitAdopt {
         }
 
         # Страховка перед знищенням: копія лягає у гітігноровану build/-теку воркспейсу.
-        $dirty = @(Get-KitDirtyRecords -RepoRoot $root -RepoPath $src.RepoPath)
+        $dirty = @(Select-KitAdoptNonSupply -Records @(Get-KitDirtyRecords -RepoRoot $root -RepoPath $src.RepoPath) -RepoPath $src.RepoPath)
         $backupDir = $null
         if ($dirty.Count -gt 0 -and -not $ancestryOnly) {
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'

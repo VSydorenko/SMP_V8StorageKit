@@ -14,7 +14,12 @@
 //  partial   — друкує рядок у stdout і stderr, потім спить 60 с (вивід, що встиг прийти);
 //  grandchild — запускає онука (режим hold), що успадковує канали, друкує `pid:<PID онука>` і виходить;
 //  hold      — спить 10 с;
+//  tail <файл> — запускає онука (режим tailwait), що успадковує канали, друкує `head` і виходить одразу;
+//  tailwait <файл> — чекає появи сигнального файла (не довше 30 с), потім друкує `tail` і виходить;
 //  code7     — код виходу 7.
+//
+// Копія під ім'ям `taskkill.exe` (будь-який регістр) режиму не розбирає: пише маркер `taskkill-ran.txt` поруч із
+// exe і виходить з кодом 0 — підставний `taskkill` у підставному `SystemRoot` (тест `kill_tree`).
 //
 // `--version` спить N с, коли поруч з exe є файл `version-sleep.txt` з числом N (порожній — 60): стеля
 // `runner::version`. Файл `version-grandchild.txt` (будь-який вміст) додає до цього сну онука, що тримає канали
@@ -31,6 +36,14 @@ fn main() {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    let exe = std::env::current_exe().unwrap();
+    if exe
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("taskkill.exe"))
+    {
+        std::fs::write(exe.with_file_name("taskkill-ran.txt"), args.join(" ")).unwrap();
+        return;
+    }
     if args.first().map(String::as_str) == Some("--version") {
         let exe = std::env::current_exe().unwrap();
         // Файл `version-grandchild.txt` поруч з exe: до сну `--version` породжує онука (режим hold), що успадковує
@@ -116,6 +129,23 @@ fn main() {
                 .spawn()
                 .unwrap();
             writeln!(out, "pid:{}", child.id()).unwrap();
+        }
+        "tail" => {
+            #[allow(clippy::zombie_processes)] // онук навмисно переживає батька
+            let _child = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("tailwait")
+                .args(rest)
+                .spawn()
+                .unwrap();
+            writeln!(out, "head").unwrap();
+        }
+        "tailwait" => {
+            let signal = std::path::PathBuf::from(&rest[0]);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !signal.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            writeln!(out, "tail").unwrap();
         }
         "code7" => {
             drop(out);

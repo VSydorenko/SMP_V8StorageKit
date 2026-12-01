@@ -2,6 +2,8 @@
 // Одне місце на все, щоб `pwsh` (передача диспетчеру) і `gh` (session-board) шукались однаково, а
 // стеля часу вбивала нащадків так само (ADR-0014; запобіжник git знає тут `&taskkill`); `kill_tree` кличе й хук старту.
 
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
@@ -24,13 +26,45 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     None
 }
 
+unsafe extern "system" {
+    fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    fn GetWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
+}
+
+/// Тека з системного виклику `GetSystemDirectoryW`/`GetWindowsDirectoryW`; збій — `None`. Виклик повертає
+/// довжину без нуля, коли буфера досить, і потрібний розмір з нулем, коли ні.
+fn windows_dir(call: unsafe extern "system" fn(*mut u16, u32) -> u32) -> Option<PathBuf> {
+    let mut buf = vec![0u16; 260];
+    for _ in 0..2 {
+        let size = u32::try_from(buf.len()).ok()?;
+        // SAFETY: буфер належить нам і має рівно `size` елементів u16.
+        let n = usize::try_from(unsafe { call(buf.as_mut_ptr(), size) }).ok()?;
+        if n == 0 {
+            return None;
+        }
+        if n < buf.len() {
+            buf.truncate(n);
+            return Some(PathBuf::from(OsString::from_wide(&buf)));
+        }
+        buf.resize(n, 0);
+    }
+    None
+}
+
 /// Убиває дерево процесів дочірнього (`taskkill /T /F`; session-check запускає git і раннер, gh — git і
 /// браузер), потім — сам процес на випадок, коли taskkill не спрацював, і чекає його завершення.
+///
+/// Шлях `taskkill.exe` — із системної теки за `GetSystemDirectoryW` (збій — `C:\Windows\System32`), не зі змінної
+/// оточення: підставний `SystemRoot` процесу kit інакше запускав би чужий `taskkill.exe`. Самому `taskkill`
+/// змінна `SystemRoot` задається явно з `GetWindowsDirectoryW` (збій — `C:\Windows`): успадкована підставна могла б зламати його запуск.
 pub fn kill_tree(child: &mut Child) {
-    let system_root =
-        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    let taskkill = system_root.join("System32").join("taskkill.exe");
-    let _ = Command::new(&taskkill)
+    let system =
+        windows_dir(GetSystemDirectoryW).unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32"));
+    let taskkill = system.join("taskkill.exe");
+    let mut cmd = Command::new(&taskkill);
+    let windows = windows_dir(GetWindowsDirectoryW).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let _ = cmd
+        .env("SystemRoot", windows)
         .args(["/T", "/F", "/PID", &child.id().to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

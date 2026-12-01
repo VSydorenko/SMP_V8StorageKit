@@ -6,7 +6,7 @@
 // (`under_ci`): `[`, `*`, `?` у шляху — літерали; `.`, `..`, `//` згортаються, вихід за корінь — помилка.
 // `check-ignore` і `check-attr` приймають шлях як є.
 
-use crate::case_guard::fold;
+use crate::repo_path::{is_under, key};
 use std::path::Path;
 
 pub(super) use crate::git::query;
@@ -44,36 +44,13 @@ pub(super) fn unignored_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(nul_split(&out.stdout))
 }
 
-/// Шлях без сегментів `.` і порожніх, з розгорнутими `..`. `..` понад корінь репозиторію — помилка (fail-closed:
-/// шлях поза репозиторієм перевірити неможливо, а мовчання читалося б як «нічого не відстежується»).
-fn normalized(path: &str) -> Result<String, String> {
-    let mut parts: Vec<&str> = Vec::new();
-    let unified = path.replace('\\', "/");
-    for seg in unified.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                if parts.pop().is_none() {
-                    return Err(format!("шлях '{path}' виходить за корінь репозиторію"));
-                }
-            }
-            s => parts.push(s),
-        }
-    }
-    Ok(parts.join("/"))
-}
-
 /// Записи списку, що збігаються з шляхом (сам файл чи вміст теки) за юнікодним `OrdinalIgnoreCase`, як у NTFS.
+/// Нормалізація й порожній шлях (корінь збігається з усім) — `repo_path`.
 pub(super) fn under_ci(list: &[String], path: &str) -> Result<Vec<String>, String> {
-    let want = fold(&normalized(path)?);
+    let want = key(path)?;
     Ok(list
         .iter()
-        .filter(|e| {
-            let f = fold(e);
-            f == want
-                || f.strip_prefix(&want)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        })
+        .filter(|e| is_under(&want, e))
         .cloned()
         .collect())
 }

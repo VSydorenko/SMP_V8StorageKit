@@ -8,6 +8,7 @@ use crate::config::connection::{CredentialsKind, credentials_recipe};
 use crate::config::manifest::Manifest;
 use crate::config::v8project::read_local_infobase;
 use crate::config::{Context, Level, RawConnection, Workspace};
+use crate::repo_path::{is_under, key, normalize};
 use std::path::Path;
 
 /// Підключення кожної дев-бази накладки розбирається й тоді, коли її ні з чим не звіряють: нерозбірне
@@ -63,6 +64,21 @@ fn extension(path: &str) -> String {
     }
 }
 
+/// Ключ префікса `<воркспейс>/<workPath>`; він мусить лежати строго всередині воркспейсу (`workPath: ..` чи `.`
+/// зробили б «прийняти все»).
+fn work_prefix_key(ws_path: &str, ws_prefix: &str, work_path: &str) -> Result<String, String> {
+    let ws_key = key(ws_path)?;
+    let joined = normalize(&format!("{ws_prefix}/{work_path}"))?;
+    let joined_key = key(&joined)?;
+    if joined_key != ws_key && is_under(&ws_key, &joined) {
+        Ok(joined_key)
+    } else {
+        Err(format!(
+            "workPath '{work_path}' не лежить всередині воркспейсу — теку артефактів визначити неможливо"
+        ))
+    }
+}
+
 /// Артефакти збірки в git не лежать: бінарний блоб лишається в історії назавжди. Єдине їх місце — під
 /// `<воркспейс>/<workPath>/` (гітігнорована; приймається весь префікс). Рівень warn: у формі 0.6.0 артефакти в git
 /// були законною нормою, і error завалив би перехід. `.erf` понад три розширення свідомо: зовнішній звіт збирає
@@ -76,6 +92,17 @@ pub(super) fn build_artifacts(c: &mut Collector, ctx: &Context, ws: &Workspace) 
     };
     let ws_prefix = slashed(&ws.path);
     let work_prefix = format!("{ws_prefix}/{}/", slashed(work_path));
+    let prefix_key = work_prefix_key(&ws.path, &ws_prefix, work_path);
+    let prefix_key = match prefix_key {
+        Ok(k) => k,
+        Err(reason) => {
+            return c.unchecked(
+                "build-artifacts",
+                &format!("{}: артефакти збірки в git", ws.path),
+                &reason,
+            );
+        }
+    };
     let files = match c.tracked(root, &ws.path) {
         Ok(f) => f,
         Err(reason) => {
@@ -86,11 +113,10 @@ pub(super) fn build_artifacts(c: &mut Collector, ctx: &Context, ws: &Workspace) 
             );
         }
     };
-    let lower_prefix = work_prefix.to_lowercase();
     let committed: Vec<&String> = files
         .iter()
         .filter(|f| ARTIFACT_EXTENSIONS.contains(&extension(f).as_str()))
-        .filter(|f| !f.to_lowercase().starts_with(&lower_prefix))
+        .filter(|f| !is_under(&prefix_key, f))
         .collect();
     if committed.is_empty() {
         return;
