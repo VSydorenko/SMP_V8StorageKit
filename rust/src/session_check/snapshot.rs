@@ -3,7 +3,7 @@
 // паралельний `sync` не змішає три стани в одному сигналі. Без мережі й без запису.
 //
 // Збій git (код поза «є/немає», нерозбірна дата коміту, нерозбірне число) — `GitProblem` цього джерела з
-// дослівним stderr git, а не «гілки немає»: «немає» радило б `kit sync -Apply`, що будує другу історію.
+// першим непорожнім рядком тексту збою git, а не «гілки немає»: «немає» радило б `kit sync -Apply`, що будує другу історію.
 
 use super::ticks;
 use crate::git::query;
@@ -13,9 +13,23 @@ use crate::storage_branch::{
 use std::fmt;
 use std::path::Path;
 
-/// Збій git на джерелі: текст — дослівно, як його дав git.
+/// Збій git на джерелі: перший непорожній рядок тексту збою, дослівно (обрізаний по краях). Решта stderr git у
+/// сигнал і контекст хука не йде: багаторядковий текст розірвав би рядок сигналу. Створюється лише через
+/// `GitProblem::new` чи `From<String>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitProblem(pub String);
+
+impl GitProblem {
+    /// Перший непорожній рядок `message`; тексту без жодного непорожнього рядка — порожній рядок.
+    pub fn new(message: &str) -> Self {
+        let line = message
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        GitProblem(line.to_string())
+    }
+}
 
 impl fmt::Display for GitProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -27,7 +41,7 @@ impl std::error::Error for GitProblem {}
 
 impl From<String> for GitProblem {
     fn from(message: String) -> Self {
-        GitProblem(message)
+        GitProblem::new(&message)
     }
 }
 
@@ -62,13 +76,13 @@ fn count(root: &Path, range: &[&str]) -> Result<u64, GitProblem> {
     let out = query(root, &args, &[0])?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if text.is_empty() || !text.chars().all(|c| c.is_ascii_digit()) {
-        return Err(GitProblem(format!(
+        return Err(GitProblem::new(&format!(
             "git {}: нерозбірна відповідь «{text}»",
             args.join(" ")
         )));
     }
     text.parse::<u64>().map_err(|_| {
-        GitProblem(format!(
+        GitProblem::new(&format!(
             "git {}: число поза діапазоном «{text}»",
             args.join(" ")
         ))
@@ -79,7 +93,7 @@ fn author_date(root: &Path, sha: &str) -> Result<i64, GitProblem> {
     let out = query(root, &["log", "-1", "--format=%aI", sha], &[0])?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     ticks::parse_iso(&text).ok_or_else(|| {
-        GitProblem(format!(
+        GitProblem::new(&format!(
             "git log -1 --format=%aI {sha}: нерозбірна дата коміту «{text}»"
         ))
     })

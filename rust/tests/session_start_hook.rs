@@ -9,7 +9,7 @@
 
 use serde_json::json;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -110,8 +110,14 @@ fn hook_temp(s: &Setup) -> PathBuf {
 /// Хук до кінця читання його stdout і stderr (EOF), як читає Claude Code: нащадок, що успадкував канал stdout
 /// хука, тримав би читання до власного кінця.
 fn run_hook(s: &Setup, timeout: Option<&str>) -> HookRun {
+    run_hook_with(s, timeout, &[])
+}
+
+/// `run_hook` з додатковими змінними оточення процесу хука.
+fn run_hook_with(s: &Setup, timeout: Option<&str>, env: &[(&str, &Path)]) -> HookRun {
     let temp = hook_temp(s);
     let mut cmd = Command::new(&s.exe);
+    cmd.envs(env.iter().copied());
     cmd.arg("session-start")
         .env("TEMP", &temp)
         .env("TMP", &temp)
@@ -257,4 +263,35 @@ fn descendant_surviving_a_normal_exit_does_not_hold_the_hook_output() {
         Some(true),
         "контроль: онук пережив кінець читання — інакше швидкий EOF нічого не доводить"
     );
+}
+
+/// Вбивство дерева на стелі не залежить від оточення процесу kit (план B2, §6): підставний `SystemRoot`, у якого
+/// `System32/taskkill.exe` — копія фальшивого раннера, що лише пише маркер. Справжній `taskkill` (з системної теки
+/// за системним викликом) убиває онука; підставний не запускається — маркера немає.
+#[test]
+fn ceiling_kill_ignores_a_substituted_system_root() {
+    let s = setup("sysroot");
+    std::fs::write(s.runner_dir.join("version-sleep.txt"), "4").unwrap();
+    std::fs::write(s.runner_dir.join("version-grandchild.txt"), "").unwrap();
+    let fake_root = s.tmp.0.join("fake-windows");
+    let fake_system = fake_root.join("System32");
+    std::fs::create_dir_all(&fake_system).unwrap();
+    std::fs::copy(FAKE, fake_system.join("taskkill.exe")).unwrap();
+    let marker = fake_system.join("taskkill-ran.txt");
+    let r = run_hook_with(&s, Some("2"), &[("SystemRoot", fake_root.as_path())]);
+    let pid = grandchild_pid(&s);
+    let still = pid.map(|p| alive_after(p, Duration::from_secs(3)));
+    if let (Some(p), Some(true)) = (pid, still) {
+        kill(p);
+    }
+    assert!(r.context.contains("не вклався в 2 с"), "{}", r.context);
+    assert!(
+        pid.is_some(),
+        "контроль: онук справді стартував до стелі, інакше перевірка нижче порожня"
+    );
+    assert!(
+        !marker.exists(),
+        "kill_tree запустив taskkill із SystemRoot оточення"
+    );
+    assert_eq!(still, Some(false), "kill_tree мав убити й онука");
 }

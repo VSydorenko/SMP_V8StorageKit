@@ -201,6 +201,14 @@ impl Drain {
 /// Скільки чекати EOF каналів після вбивства дерева за стелею.
 const KILL_GRACE: Duration = Duration::from_secs(1);
 
+/// Грейс дочитування після виходу раннера (рішення 5 плану B2): зі стелею канали читаються до
+/// `max(стеля, вихід + EXIT_GRACE)`, тож хвіст, який онук дописує одразу за виходом раннера біля самої стелі, не
+/// губиться. Не довший за `KILL_GRACE`. Бюджет хука старту він не подовжує: `exec` працює всередині `session-check`,
+/// який хук сам убиває на своїй стелі (`MAX_TIMEOUT_SEC` у `session_hook.rs`, нижча за `timeout` у `hooks/hooks.json`
+/// на запас, що вміщує й `KILL_GRACE`).
+const EXIT_GRACE: Duration = KILL_GRACE;
+const _: () = assert!(EXIT_GRACE.as_nanos() <= KILL_GRACE.as_nanos());
+
 fn describe(args: &[&OsStr]) -> String {
     args.iter()
         .map(|a| a.to_string_lossy().into_owned())
@@ -215,6 +223,19 @@ pub fn exec(
     cwd: &Path,
     args: &[&OsStr],
     timeout: Option<Duration>,
+) -> Result<RawOutput, RunError> {
+    exec_with_grace(runner, cwd, args, timeout, EXIT_GRACE)
+}
+
+/// `exec` з явним грейсом дочитування після виходу (`EXIT_GRACE` у production). Окремо — для тесту, якому потрібен
+/// грейс, довший за час запуску exe; поза тестами не кличеться.
+#[doc(hidden)]
+pub fn exec_with_grace(
+    runner: &Path,
+    cwd: &Path,
+    args: &[&OsStr],
+    timeout: Option<Duration>,
+    grace: Duration,
 ) -> Result<RawOutput, RunError> {
     let mut cmd = runner_command(runner, cwd, args)?;
     cmd.stdin(Stdio::null())
@@ -236,12 +257,16 @@ pub fn exec(
         }
     };
     match status {
-        // Очікування каналів після виходу обмежене рештою стелі: онук, що успадкував канали, не тримає виклик.
-        Ok(s) => Ok(RawOutput {
-            exit_code: s.code().unwrap_or(-1),
-            stdout: out.finish(deadline),
-            stderr: err.finish(deadline),
-        }),
+        // Очікування каналів після виходу обмежене `max(стеля, вихід + грейс)`: онук, що успадкував канали, не тримає
+        // виклик, а хвіст одразу за виходом біля стелі не губиться. Без стелі — до EOF, як і було.
+        Ok(s) => {
+            let until = deadline.map(|d| d.max(Instant::now() + grace));
+            Ok(RawOutput {
+                exit_code: s.code().unwrap_or(-1),
+                stdout: out.finish(until),
+                stderr: err.finish(until),
+            })
+        }
         Err(cause) => {
             proc::kill_tree(&mut child);
             let until = Some(Instant::now() + KILL_GRACE);
