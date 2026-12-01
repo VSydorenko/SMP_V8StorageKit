@@ -890,12 +890,15 @@ fn only_disabled_storage_sources_are_not_reported_as_absent() {
 
 // #186: читання сховищ стартують до `check`, тож проба каталогу сховища в `check` і читання сховища — стелі, що
 // перекриваються, а не дві послідовні. Обидва шви висять довше за стелю; сума — одна стеля плюс запас на сам
-// `check` (git, файли), і на шляху сигналів, і на блокувальному (там запущені читання не чекаються). На старому
-// порядку (`check`, потім читання) шлях сигналів коштував дві стелі.
+// `check` (git, файли). На старому порядку (`check`, потім читання) шлях сигналів коштував дві стелі. На
+// блокувальному шляху запущені читання не чекаються: там `check` короткий, а стеля читання довга — очікування
+// читань дало б стелю читання замість короткого `check`.
 #[test]
 fn storage_reading_overlaps_the_check_probe_ceiling_instead_of_adding_to_it() {
     const CEIL: Duration = Duration::from_secs(2);
     const SLACK: Duration = Duration::from_millis(1500);
+    const SHORT_CHECK: Duration = Duration::from_millis(500);
+    const LONG_READ: Duration = Duration::from_secs(6);
     let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: a\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\kit-186-no-such' } }\n";
     let opts = kit::session_check::command::Options {
         check: kit::check::Options {
@@ -906,7 +909,7 @@ fn storage_reading_overlaps_the_check_probe_ceiling_instead_of_adding_to_it() {
         },
         as_json: false,
     };
-    let measure = |root: &Path| {
+    let measure = |root: &Path, check_sleep: Duration, read_ceiling: Duration| {
         std::fs::write(root.join("v8storagekit.yaml"), manifest).unwrap();
         let ctx = kit::config::preflight(root, kit::config::Mode::Check).unwrap();
         let mut out: Vec<u8> = Vec::new();
@@ -916,12 +919,12 @@ fn storage_reading_overlaps_the_check_probe_ceiling_instead_of_adding_to_it() {
             &opts,
             &mut out,
             |c, o| {
-                std::thread::sleep(CEIL);
+                std::thread::sleep(check_sleep);
                 kit::check::run(c, o)
             },
             |p| {
-                start_reading_with(p, CEIL, |p| {
-                    std::thread::sleep(CEIL * 4);
+                start_reading_with(p, read_ceiling, move |p| {
+                    std::thread::sleep(read_ceiling * 4);
                     read_storage(p)
                 })
             },
@@ -933,7 +936,7 @@ fn storage_reading_overlaps_the_check_probe_ceiling_instead_of_adding_to_it() {
     let tmp = TempDir::new("overlap");
     let clean = tmp.0.join("repo");
     clean_repo(&clean);
-    let (took, _, out) = measure(&clean);
+    let (took, _, out) = measure(&clean, CEIL, CEIL);
     assert!(!out.contains("Сигнали не обчислювались"), "{out}");
     assert!(
         out.contains("- cf: "),
@@ -954,12 +957,12 @@ fn storage_reading_overlaps_the_check_probe_ceiling_instead_of_adding_to_it() {
         "providers: { push: designer, pull: designer, download: designer }\nsource-set:\n  - { name: cf, type: CONFIGURATION, path: cf }\n",
     )
     .unwrap();
-    let (took, code, out) = measure(&blocked);
+    let (took, code, out) = measure(&blocked, SHORT_CHECK, LONG_READ);
     assert!(out.contains("Сигнали не обчислювались"), "{out}");
     assert_eq!(code, 1, "{out}");
     assert!(
-        took < CEIL + SLACK,
-        "блокувальний шлях чекав запущені читання: {took:?}"
+        took < SHORT_CHECK + SLACK,
+        "блокувальний шлях чекав запущені читання: {took:?} (check {SHORT_CHECK:?}, стеля читання {LONG_READ:?})"
     );
 }
 
