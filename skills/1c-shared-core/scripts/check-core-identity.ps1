@@ -88,7 +88,8 @@ function Get-CanonicalXml([string]$Text) {
     $Text = $run.Replace($Text, {
             param($m)
             $items = [regex]::Matches($m.Value, '<v8:Type>[^<]*</v8:Type>') | ForEach-Object { $_.Value }
-            $seps = [regex]::Matches($m.Value, '</v8:Type>(\s*)<v8:Type>') | ForEach-Object { $_.Groups[1].Value }
+            # @(): за одного роздільника конвеєр дав би рядок, і $seps[0] став би його першим символом.
+            $seps = @([regex]::Matches($m.Value, '</v8:Type>(\s*)<v8:Type>') | ForEach-Object { $_.Groups[1].Value })
             $sorted = [string[]]@($items)
             [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
             $sb = [System.Text.StringBuilder]::new($sorted[0])
