@@ -543,6 +543,33 @@ Describe 'kit adopt — основна конфігурація з постав�
         @(git -C $repo ls-tree -r --name-only HEAD -- 'Client_UNF/cf/src/Ext/ParentConfigurations').Count | Should -Be 0
     }
 
+    It '#59: .cf поставки (не ігнорується) не потрапляє в резервну копію, сусідній незакомічений файл — потрапляє' {
+        $repo = New-SupplyAdoptRepo 'supply-backup-filter' -NoSupplyIgnoreLine
+        $cfg = Join-Path $repo 'Client_UNF/cf/src'
+        Set-Content -LiteralPath (Join-Path $cfg 'Draft.xml') -Value 'чернетка' -Encoding UTF8
+        (git -C $repo status --porcelain -uall) -join "`n" | Should -BeLike '*Vendor.cf*' -Because 'передумова: .cf видно в status'
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'adopt' -Repo $repo -More @('-Source', 'base', '-Apply')
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $backup = Join-Path $repo 'Client_UNF/build/adopt-backup'
+        @(Get-ChildItem -LiteralPath $backup -Recurse -File -Filter 'Draft.xml' -ErrorAction SilentlyContinue).Count | Should -BeGreaterThan 0
+        @(Get-ChildItem -LiteralPath $backup -Recurse -File -Filter 'Vendor.cf' -ErrorAction SilentlyContinue).Count | Should -Be 0
+        Join-Path $cfg 'Ext/ParentConfigurations/Vendor.cf' | Should -Exist
+    }
+
+    It '#59: брудна лише .cf поставки, вміст дорівнює дзеркалу, дзеркало — предок: «вже збігається», не «лише ancestry»' {
+        $repo = New-SupplyAdoptRepo 'supply-only-cf-dirty' -NoSupplyIgnoreLine -MirrorIsAncestor
+        git -C $repo rm -q -- 'Client_UNF/cf/src/OnlyInBranch.xml' 2>&1 | Out-Null
+        git -C $repo commit -q -m 'прибрано роботу агента' 2>&1 | Out-Null
+        (git -C $repo status --porcelain -uall) -join "`n" | Should -BeLike '*Vendor.cf*' -Because 'передумова: .cf — єдина брудна'
+        $before = (git -C $repo rev-parse HEAD)
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'adopt' -Repo $repo -More @('-Source', 'base', '-Apply')
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -BeLike '*вже збігається*'
+        $r.Output | Should -Not -BeLike '*ancestry*'
+        (git -C $repo rev-parse HEAD) | Should -Be $before
+        Join-Path $repo 'Client_UNF/build/adopt-backup' | Should -Not -Exist
+    }
+
     It '-Apply з CRLF-.gitignore (порожній рядок, без рядка поставки) — exclude додається: .cf не в індексі й не в HEAD, без попередження' {
         $repo = New-SupplyAdoptRepo 'supply-crlf' -CrlfIgnore
         $r = Invoke-KitCommand -Kit $script:Kit -Command 'adopt' -Repo $repo -More @('-Source', 'base', '-Apply')
