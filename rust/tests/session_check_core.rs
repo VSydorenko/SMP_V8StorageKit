@@ -649,6 +649,39 @@ fn git_failure_is_a_git_problem_with_verbatim_stderr() {
     assert!(storage_branch::remote_only(&tmp.0, "storage/k").is_err());
 }
 
+/// Багаторядковий stderr git (невідоме розширення репозиторію: заголовок і рядок з ім'ям) — `GitProblem` з першим
+/// непорожнім рядком; сигнал і його текст — один рядок, `git_problem` лишається (звідси код 1 `session-check`).
+#[test]
+fn multiline_git_failure_is_one_line_in_the_problem_and_the_signal() {
+    let joined = kit::session_check::snapshot::GitProblem::from("\n  \nперший\nдругий".to_string());
+    assert_eq!(joined.0, "перший");
+
+    let tmp = TempDir::new("snap-multiline");
+    repo_with_mirror(&tmp.0, 1);
+    git(&tmp.0, &["config", "core.repositoryformatversion", "1"]);
+    git(&tmp.0, &["config", "extensions.kitprobe", "yes"]);
+    let problem = snapshot(&tmp.0, "storage/k", "main").unwrap_err();
+    assert!(
+        problem.0.contains("unknown repository extension"),
+        "контроль: збій справді від git: {problem}"
+    );
+    assert!(!problem.0.contains('\n'), "{problem:?}");
+    assert!(!problem.0.contains("kitprobe"), "{problem:?}");
+
+    let input = kit::session_check::signal::SourceInput {
+        repo_root: &tmp.0,
+        key: "k",
+        branch: "storage/k",
+        storage_path: "tcp://srv/st",
+        main_branch: "main",
+    };
+    let computed = kit::session_check::signal::compute(&input, &StorageReading::Server);
+    let signal = &computed.signal;
+    assert_eq!(signal.git_problem.as_deref(), Some(problem.0.as_str()));
+    assert!(!signal.text.contains('\n'), "{:?}", signal.text);
+    assert!(!signal.text.contains("kitprobe"), "{:?}", signal.text);
+}
+
 #[test]
 fn mirror_tip_without_a_numeric_version_is_a_git_problem() {
     let tmp = TempDir::new("snap-trailer");

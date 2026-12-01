@@ -14,6 +14,7 @@ pub mod git;
 pub mod hooks;
 pub mod proc;
 pub mod profile;
+pub mod repo_path;
 pub mod runner;
 pub mod session_board;
 pub mod session_check;

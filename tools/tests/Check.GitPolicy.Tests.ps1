@@ -83,6 +83,58 @@ Describe 'kit check — інваріанти репозиторію-спожив
         $r.Output | Should -Not -BeLike '*артефакти збірки*'
     }
 
+    # #134: workPath в «іншій» формі запису (`./build`) — той самий префікс, що `build`; порівняння без побуквеної
+    # звірки сирих рядків.
+    It 'workPath: ./build — .epf під build/ мовчить, .epf поза build/ дає warn' {
+        $repo = New-GoodRepo 'build-artifacts-dotslash'
+        $yaml = Join-Path $repo 'Alpha_SMB/v8project.yaml'
+        (Get-Content -LiteralPath $yaml -Raw).Replace("workPath: 'build'", "workPath: './build'") |
+            Set-Content -LiteralPath $yaml -Encoding UTF8 -NoNewline
+        New-Item -ItemType Directory -Force -Path (Join-Path $repo 'Alpha_SMB/build/artifacts') | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/build/artifacts/Foo.epf') -Value 'fake epf' -Encoding UTF8
+        git -C $repo add -f -- Alpha_SMB/build/artifacts/Foo.epf Alpha_SMB/v8project.yaml
+        git -C $repo commit -qm 'фікстура: workPath ./build, .epf під ним'
+        (Invoke-Check -Repo $repo).Output | Should -Not -BeLike '*артефакти збірки*'
+
+        New-Item -ItemType Directory -Force -Path (Join-Path $repo 'Alpha_SMB/epf/dist') | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/epf/dist/Bar.epf') -Value 'fake epf' -Encoding UTF8
+        git -C $repo add -f -- Alpha_SMB/epf/dist/Bar.epf
+        git -C $repo commit -qm 'фікстура: .epf поза workPath'
+        (Invoke-Check -Repo $repo).Output | Should -BeLike '*[!]*артефакти збірки*Bar.epf*'
+    }
+
+    It 'workPath: .. — build-artifacts «не перевірено», не прийняти все' {
+        $repo = New-GoodRepo 'build-artifacts-workpath-up'
+        $yaml = Join-Path $repo 'Alpha_SMB/v8project.yaml'
+        (Get-Content -LiteralPath $yaml -Raw).Replace("workPath: 'build'", "workPath: '..'") |
+            Set-Content -LiteralPath $yaml -Encoding UTF8 -NoNewline
+        New-Item -ItemType Directory -Force -Path (Join-Path $repo 'Alpha_SMB/epf/dist') | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/epf/dist/Bar.epf') -Value 'fake epf' -Encoding UTF8
+        git -C $repo add -f -- Alpha_SMB/epf/dist/Bar.epf Alpha_SMB/v8project.yaml
+        git -C $repo commit -qm 'фікстура: workPath ..'
+        $r = Invoke-Check -Repo $repo
+        $r.Output | Should -BeLike '*не перевірено*артефакти збірки в git*workPath*'
+    }
+
+    # #134 п. 2: vendor `path: ..` — дерево це корінь репозиторію; страж відстеження мовчав, бо порожній
+    # нормалізований шлях не збігався ні з чим.
+    It 'vendor path: .. — відстежуваний файл кореня дає знахідку відстеження' {
+        $ws = [ordered]@{ 'Alpha_SMB' = @{
+            Infobase = 'File=build/ib'
+            Sets     = @(
+                @{ Name = 'base';      Type = 'CONFIGURATION'; Path = '..' }
+                @{ Name = 'Alpha_SMB'; Type = 'EXTENSION';     Path = 'cfe/src' }
+            ) } }
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'vendor-up') -WithHooks -WithGitattributes -WithGitignore -Workspaces $ws
+        Add-Content -LiteralPath (Join-Path $repo '.gitignore') -Encoding UTF8 -Value "`n/Configuration.xml"
+        Set-Content -LiteralPath (Join-Path $repo 'Configuration.xml') -Encoding UTF8 -NoNewline `
+            -Value (New-KitFakeConfigurationXml -Name 'base')
+        git -C $repo add -f -- Configuration.xml
+        git -C $repo commit -qm 'фікстура: файл кореня закомічено силою'
+        $r = Invoke-Check -Repo $repo
+        $r.Output | Should -BeLike '*git rm -r --cached*'
+    }
+
     It 'немонотонна гілка storage/X — код 1; лінійна з кореневим комітом — 0' {
         $repo = New-GoodRepo 'branch'
         foreach ($v in 5, 9) {

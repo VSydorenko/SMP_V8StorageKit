@@ -226,6 +226,45 @@ fn ceiling_bounds_the_wait_for_pipes_held_by_a_grandchild() {
     );
 }
 
+/// Грейс дочитування після виходу (рішення 5 плану B2): раннер виходить одразу, онук дописує хвіст за сигнальним
+/// файлом, який тест створює, коли від моменту перед викликом минули стеля плюс запас. Хвіст приходить після стелі,
+/// але в межах `вихід + грейс`: результат — `Ok` з хвостом. Грейс тут великий, щоб тест не залежав від швидкості
+/// запуску exe; без грейсу (дочитування лише до стелі) хвоста немає.
+#[test]
+fn tail_written_right_after_the_ceiling_within_the_exit_grace_is_kept() {
+    let tmp = TempDir::new("tail");
+    let signal = tmp.0.join("go.txt");
+    let ceiling = Duration::from_millis(1000);
+    let margin = Duration::from_millis(700);
+    let started = std::time::Instant::now();
+    let writer = {
+        let signal = signal.clone();
+        std::thread::spawn(move || {
+            while started.elapsed() < ceiling + margin {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::fs::write(&signal, "go").unwrap();
+        })
+    };
+    let a: Vec<&OsStr> = vec![OsStr::new("tail"), signal.as_os_str()];
+    let res = runner::exec_with_grace(
+        Path::new(FAKE),
+        Path::new("."),
+        &a,
+        Some(ceiling),
+        Duration::from_secs(8),
+    );
+    writer.join().unwrap();
+    let out = res.unwrap_or_else(|e| panic!("очікувався Ok, а не {e:?}"));
+    assert_eq!(out.exit_code, 0);
+    assert!(out.stdout.contains("head"), "{:?}", out.stdout);
+    assert!(
+        out.stdout.contains("tail"),
+        "хвіст після стелі в межах грейсу загублено: {:?}",
+        out.stdout
+    );
+}
+
 #[test]
 fn missing_runner_is_not_found() {
     let err = runner::exec(
