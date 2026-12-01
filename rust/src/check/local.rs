@@ -64,6 +64,21 @@ fn extension(path: &str) -> String {
     }
 }
 
+/// Ключ префікса `<воркспейс>/<workPath>`; він мусить лежати строго всередині воркспейсу (`workPath: ..` чи `.`
+/// зробили б «прийняти все»).
+fn work_prefix_key(ws_path: &str, ws_prefix: &str, work_path: &str) -> Result<String, String> {
+    let ws_key = key(ws_path)?;
+    let joined = normalize(&format!("{ws_prefix}/{work_path}"))?;
+    let joined_key = key(&joined)?;
+    if joined_key != ws_key && is_under(&ws_key, &joined) {
+        Ok(joined_key)
+    } else {
+        Err(format!(
+            "workPath '{work_path}' не лежить всередині воркспейсу — теку артефактів визначити неможливо"
+        ))
+    }
+}
+
 /// Артефакти збірки в git не лежать: бінарний блоб лишається в історії назавжди. Єдине їх місце — під
 /// `<воркспейс>/<workPath>/` (гітігнорована; приймається весь префікс). Рівень warn: у формі 0.6.0 артефакти в git
 /// були законною нормою, і error завалив би перехід. `.erf` понад три розширення свідомо: зовнішній звіт збирає
@@ -77,26 +92,7 @@ pub(super) fn build_artifacts(c: &mut Collector, ctx: &Context, ws: &Workspace) 
     };
     let ws_prefix = slashed(&ws.path);
     let work_prefix = format!("{ws_prefix}/{}/", slashed(work_path));
-    // Префікс мусить лежати строго всередині воркспейсу: `workPath: ..` чи `.` зробили б «прийняти все».
-    let prefix_key = match (
-        key(&ws.path),
-        normalize(&format!("{ws_prefix}/{work_path}")),
-    ) {
-        (Ok(ws_key), Ok(joined)) if !joined.is_empty() => {
-            let joined_key = key(&joined).unwrap_or_default();
-            if joined_key != ws_key && is_under(&ws_key, &joined) {
-                Ok(joined_key)
-            } else {
-                Err(format!(
-                    "workPath '{work_path}' не лежить всередині воркспейсу — теку артефактів визначити неможливо"
-                ))
-            }
-        }
-        (Err(e), _) | (_, Err(e)) => Err(e),
-        _ => Err(format!(
-            "workPath '{work_path}' не лежить всередині воркспейсу — теку артефактів визначити неможливо"
-        )),
-    };
+    let prefix_key = work_prefix_key(&ws.path, &ws_prefix, work_path);
     let prefix_key = match prefix_key {
         Ok(k) => k,
         Err(reason) => {
