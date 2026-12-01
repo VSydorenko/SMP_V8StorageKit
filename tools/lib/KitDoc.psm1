@@ -78,12 +78,15 @@ doc find <regex> [-In specs|plans|docs] [-CaseSensitive] [-Max <n>=20]
 doc anchors [<файли...>]
   Перевіряє посилання, шляхи репо (у зворотних лапках, у посиланнях і голим текстом), file:N за
   кінцем файла, вказівники § ("doc.md §6.4", скіл `x` § "Розділ") і #якорі (slug GitHub). Корпус за
-  замовчуванням: docs.anchors.include. Код 1 зі списком.
+  замовчуванням: docs.anchors.include. Код 1 зі списком. Відсутній шлях, ігнорований git, — пропуск.
+  Відсутній шлях у зворотних лапках без розширення й без кінцевого "/", якого ніколи не було в git
+  (метод MCP, назва гілки), — окремий список "не перевірено" з ліком; коду виходу він не змінює.
 '@
     refs    = @'
 doc refs <шлях...> [-Max <n>]    кожне посилання на ці файли/теки в усьому репо (документи, код,
-                                 конфіги): повний шлях, відносне markdown-посилання, довге голе ім'я
-doc refs -Dead                   посилання будь-де в репо на неіснуючі файли в теках документації; код 1
+                                 конфіги): повний шлях, відносне markdown-посилання, довге голе ім'я,
+                                 мітка label — «спека <дата з імені файла> §N» (файл `YYYY-MM-DD-…`)
+doc refs -Dead                  посилання будь-де в репо на неіснуючі файли в теках документації; код 1
 '@
     debt    = @'
 doc debt <файл...>
@@ -93,8 +96,10 @@ doc debt <файл...>
     history = @'
 doc history [-Code | -Docs] [-Only <regex>] [-Ignore <regex>] [-Path <тека>...] [-Max <n>]
   Мітки етапів у коді (§N, Phase/Фаза N, Task N, PR #N) і фазова нарація в документах (корпус +
-  AGENTS/CLAUDE/README); код 1 зі списком. -Only лишає рядки з мітками самого блоку (назва, код,
-  PR #); -Ignore відкидає збіги; -Path обмежує сканування коду.
+  AGENTS/CLAUDE/README); код 1 зі списком. У коді також «блок B5», «рішення 3», «сесії C2».
+  -Only лишає рядки з мітками самого блоку (назва, код, PR #); збіг із -Only сам є міткою [only],
+  вбудована мітка не потрібна. -Only/-Ignore — regex; кома поза {…} і […] ділить перелік на
+  альтернативи (`B1,KD-` ≡ `B1|KD-`). -Path обмежує сканування коду.
 '@
     lint    = @'
 doc lint [<файли...>] [-List]
@@ -737,7 +742,8 @@ function New-DocAnchorChecker {
         External  = $external
         RootsSet  = $null
         Cache     = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
-        Stats     = @{ files = 0; paths = 0; links = 0; sections = 0; fragments = 0; skipped = 0 }
+        Unchecked = [System.Collections.Generic.List[string]]::new()
+        Stats   = @{ files = 0; paths = 0; links = 0; sections = 0; fragments = 0; skipped = 0 }
     }
 }
 
@@ -847,6 +853,33 @@ function Test-DocSectionNames {
     }
 }
 
+function Test-DocIgnored {
+    # Відсутній шлях, який git називає ігнорованим (локальний профіль, артефакти), за задумом не лежить
+    # у репо — як вид `ignored` у голих шляхів (`Get-PathRefState`). Рішення — лише за відповіддю git.
+    param([Parameter(Mandatory)]$A, [Parameter(Mandatory)][string]$Rel)
+    (Invoke-DocGit -RepoRoot $A.Root -Arguments @('check-ignore', '-q', '--no-index', $Rel)).ExitCode -eq 0
+}
+
+function Test-DocWasTracked {
+    # Відсутній шлях колись був у git (`git log -1 -- <шлях>` непорожній) — його видалення мусить лишатись
+    # битим: ні пропуск ігнорованого (файл під ігнорованим шаблоном, доданий `add -f`), ні «не перевірено»
+    # (tracked-файли без розширення: `bin/doc`) його не ховають. Збій git — теж «так»: сумнів іде в биті,
+    # не в зелений.
+    param([Parameter(Mandatory)]$A, [Parameter(Mandatory)][string]$Rel)
+    $r = Invoke-DocGit -RepoRoot $A.Root -Arguments @('--literal-pathspecs', 'log', '-1', '--format=%H', '--', $Rel)
+    ($r.ExitCode -ne 0) -or [bool]$r.Stdout.Trim()
+}
+
+function Test-DocNotFileLike {
+    # Шлях у беквотах, що не схожий на шлях файла: останній сегмент без розширення й без кінцевого `/`
+    # (метод MCP `tools/list`, гілка `docs/203-x` структурно не відрізняються від `skills/close-block`).
+    # Відсутній такий, якого не було в git, іде в окремий список «не перевірено», а не в биті й не в тихий
+    # пропуск.
+    param([Parameter(Mandatory)][string]$Path)
+    if ($Path.EndsWith('/', [System.StringComparison]::Ordinal)) { return $false }
+    -not [System.IO.Path]::GetExtension((Get-DocFileNameOf -Path $Path))
+}
+
 function Test-DocAnchorSource {
     # Усі перевірки якорів одного файла; повертає список рядків-знахідок (порожній — усе гаразд).
     param([Parameter(Mandatory)]$A, [Parameter(Mandatory)][string]$Src)
@@ -893,12 +926,20 @@ function Test-DocAnchorSource {
         }
         $target = $null
         if (Test-DocRepoPath -A $A -Token $pathPart) {
-            $A.Stats.paths++
             $target = Join-DocPath -Root $root -Rel $pathPart
             if (-not (Test-DocPathExists -Path $target)) {
+                # Виняток «колись у git — битий» має пріоритет над обома послабленнями нижче.
+                $wasTracked = Test-DocWasTracked -A $A -Rel $base
+                if (-not $wasTracked -and (Test-DocIgnored -A $A -Rel $base)) { $A.Stats.skipped++; continue }
+                if (-not $wasTracked -and -not $tk.Link -and (Test-DocNotFileLike -Path $base)) {
+                    Add-DocBroken -Broken $A.Unchecked -Rel $rel -Text $text -Index $at -Message "``$pathPart``"
+                    continue
+                }
+                $A.Stats.paths++
                 Add-DocBroken -Broken $broken -Rel $rel -Text $text -Index $at -Message "немає шляху ``$pathPart``"
                 continue
             }
+            $A.Stats.paths++
         } elseif ($pathPart.EndsWith('.md', [System.StringComparison]::Ordinal)) {
             if ($A.External.Contains((Get-DocFileNameOf -Path $pathPart))) { $A.Stats.skipped++; continue }
             $A.Stats.links++
@@ -912,6 +953,12 @@ function Test-DocAnchorSource {
             $A.Stats.links++
             $target = if ($pathPart.StartsWith('/', [System.StringComparison]::Ordinal)) { Join-DocPath -Root $root -Rel $pathPart } else { [System.IO.Path]::GetFullPath($pathPart, [System.IO.Path]::GetDirectoryName($Src)) }
             if (-not (Test-DocPathExists -Path $target)) {
+                $tRel = [System.IO.Path]::GetRelativePath($root, $target).Replace('\', '/')
+                $inRepo = -not $tRel.StartsWith('../', [System.StringComparison]::Ordinal) -and -not [System.IO.Path]::IsPathRooted($tRel)
+                if ($inRepo -and -not (Test-DocWasTracked -A $A -Rel $tRel) -and (Test-DocIgnored -A $A -Rel $tRel)) {
+                    $A.Stats.skipped++
+                    continue
+                }
                 Add-DocBroken -Broken $broken -Rel $rel -Text $text -Index $at -Message "немає цілі посилання ``$pathPart``"
                 continue
             }
@@ -1023,16 +1070,24 @@ function Test-DocAnchors {
     $broken = [System.Collections.Generic.List[string]]::new()
     foreach ($s in $sources) { $broken.AddRange([string[]](Test-DocAnchorSource -A $A -Src $s)) }
     $s = $A.Stats
-    $summary = "файлів $($s.files), шляхів $($s.paths), посилань $($s.links), розділів $($s.sections), #якорів $($s.fragments), пропущено $($s.skipped)"
+    $summary = "файлів $($s.files), шляхів $($s.paths), посилань $($s.links), розділів $($s.sections), #якорів $($s.fragments), пропущено $($s.skipped), не перевірено $($A.Unchecked.Count)"
     $fileArgs = Format-DocFiles -Files $Files
+    $out = [System.Collections.Generic.List[string]]::new()
+    # «Не перевірено» коду виходу не змінює, але й не зникає мовчки: окремий список із ліком, щоб справжній
+    # битий шлях без розширення лишався видимим людині.
+    if ($A.Unchecked.Count -gt 0) {
+        $out.Add("doc anchors: не схоже на шлях файла — не перевірено: $($A.Unchecked.Count)")
+        foreach ($u in $A.Unchecked) { $out.Add("  ? $u") }
+    }
     if ($broken.Count -gt 0) {
-        $out = [System.Collections.Generic.List[string]]::new()
         foreach ($b in $broken) { $out.Add("- $b") }
         $out.Add("doc anchors: биті: $($broken.Count) ($summary)")
         $out.Add("next: виправте рядки вище, потім doc anchors$fileArgs")
         return New-DocResult -Lines $out.ToArray() -Code $script:DocExit.Failed
     }
-    New-DocResult -Lines @("doc anchors: ok ($summary)", "next: doc lint$fileArgs") -Code $script:DocExit.Ok
+    $out.Add("doc anchors: ok ($summary)")
+    $out.Add("next: doc lint$fileArgs")
+    New-DocResult -Lines $out.ToArray() -Code $script:DocExit.Ok
 }
 
 # --- refs / history ---------------------------------------------------------------------------
@@ -1094,7 +1149,8 @@ function Join-DocRelative {
 
 function Get-DocLineRefKind {
     # Чи посилається рядок файла `rel` на ціль `target` (файл або тека/): path | link | name | $null.
-    param([string]$Line, [string]$Rel, [string]$Target, [bool]$IsDir)
+    # Date — дата з імені цілі (`YYYY-MM-DD`): дає ще вид label — «спека <дата>», «спека kit <дата>».
+    param([string]$Line, [string]$Rel, [string]$Target, [bool]$IsDir, [string]$Date = '')
     if ($Line.Contains($Target)) { return 'path' }
     $targetNoSlash = $Target.TrimEnd('/')
     if ($Line.Contains('](')) {
@@ -1114,6 +1170,9 @@ function Get-DocLineRefKind {
     # Голе ім'я — лише довге й з розширенням, інакше шум (README.md, index.ts).
     if (-not $IsDir -and $name.Length -ge 12 -and $name.Contains('.')) {
         if ([regex]::IsMatch($Line, '(?<![\w./-])' + [regex]::Escape($name) + '(?![\w-])')) { return 'name' }
+    }
+    if ($Date -and $Line.Contains($Date)) {
+        if ([regex]::IsMatch($Line, $script:NbL + '(?:(?i:спек|план|spec|plan))\p{L}*(?:\s+\p{L}+)?\s+' + [regex]::Escape($Date) + '(?![\d])', $script:Ci)) { return 'label' }
     }
     return $null
 }
@@ -1139,8 +1198,10 @@ function Get-DocRefs {
         # Дешеве відсіювання файла до рядкового циклу: ціль, `](` або довге голе ім'я мусять бути в тексті.
         $tName = Get-DocFileNameOf -Path $t.Rel.TrimEnd('/')
         $nameCheck = (-not $t.IsDir) -and $tName.Length -ge 12 -and $tName.Contains('.')
+        $date = ''
+        if (-not $t.IsDir) { $dm = [regex]::Match($tName, '^(\d{4}-\d{2}-\d{2})-'); if ($dm.Success) { $date = $dm.Groups[1].Value } }
         foreach ($f in $files) {
-            if (-not ($f.Text.Contains($t.Rel) -or $f.Text.Contains('](') -or ($nameCheck -and $f.Text.Contains($tName)))) { continue }
+            if (-not ($f.Text.Contains($t.Rel) -or $f.Text.Contains('](') -or ($nameCheck -and $f.Text.Contains($tName)) -or ($date -and $f.Text.Contains($date)))) { continue }
             # Посилання всередині видалюваного зникнуть разом із ним.
             $inside = $false
             foreach ($x in $norm) {
@@ -1149,7 +1210,7 @@ function Get-DocRefs {
             if ($inside) { continue }
             $lines = $f.Text.Split([char]10)
             for ($i = 0; $i -lt $lines.Length; $i++) {
-                $how = Get-DocLineRefKind -Line $lines[$i] -Rel $f.Rel -Target $t.Rel -IsDir $t.IsDir
+                $how = Get-DocLineRefKind -Line $lines[$i] -Rel $f.Rel -Target $t.Rel -IsDir $t.IsDir -Date $date
                 if ($how) { $hits.Add("  $($f.Rel):$($i + 1) [$(Get-DocKind -Rel $f.Rel), $how] $(Format-DocClip -Line $lines[$i])") }
             }
         }
@@ -1219,6 +1280,10 @@ $script:CodeLabels = @(
     , @('stage', [regex]::new($script:NbL + '[Ее]тап\p{L}* [0-9]|' + $script:NbL + '[Ss]tage [0-9]', $script:Ci))
     , @('task', [regex]::new($script:NbL + '[Tt]ask [0-9]|' + $script:NbL + '[Зз]адач\p{L}* [0-9]', $script:Ci))
     , @('PR', [regex]::new('\bPR #[0-9]', $script:Ci))
+    # Мітки блоку (#70): «блок B5», «рішення 3 плану B3», «сесії C2». Код блоку — велика латиниця й цифра.
+    , @('block', [regex]::new($script:NbL + '(?:[Бб]лок\p{L}*|[Bb]lock) [A-Z][A-Z0-9]*[0-9]', $script:Ci))
+    , @('decision', [regex]::new($script:NbL + '[Рр]ішенн\p{L}* [0-9]', $script:Ci))
+    , @('session', [regex]::new($script:NbL + '[Сс]есі\p{L}* [A-Z][A-Z0-9]*[0-9]', $script:Ci))
 )
 # Фазова нарація в доках: доки тримають стан, історія — у git.
 $script:DocNarration = @(
@@ -1236,6 +1301,34 @@ $script:DocNarration = @(
 function New-DocUserRegex {
     param([string]$Pattern, [string]$Flag)
     if ([string]::IsNullOrEmpty($Pattern)) { return $null }
+    # Кома поза `{…}` і `[…]` ділить перелік на альтернативи: `B1,B3` ≡ `B1|B3`. Квантифікатор `{2,3}`,
+    # клас `[a,b]` і екранована кома лишаються як є. Кожен елемент обрізається (Trim), порожній після обрізання
+    # відкидається: порожня альтернатива збігається з будь-яким рядком. Перелік без жодного елемента — помилка
+    # виклику. Шаблон без коми поза `{…}`/`[…]` лишається дослівно: пробіли в regex можуть бути значущими.
+    $split = $false
+    $items = [System.Collections.Generic.List[string]]::new()
+    $sb = [System.Text.StringBuilder]::new()
+    $brace = 0; $class = $false; $esc = $false
+    foreach ($ch in $Pattern.ToCharArray()) {
+        if ($esc) { $esc = $false; [void]$sb.Append($ch); continue }
+        if ($ch -eq '\') { $esc = $true }
+        elseif ($class) { if ($ch -eq ']') { $class = $false } }
+        elseif ($ch -eq '[') { $class = $true }
+        elseif ($ch -eq '{') { $brace++ }
+        elseif ($ch -eq '}' -and $brace -gt 0) { $brace-- }
+        elseif ($ch -eq ',' -and $brace -eq 0) {
+            $split = $true
+            $t = $sb.ToString().Trim()
+            if ($t.Length -gt 0) { $items.Add($t) }
+            [void]$sb.Clear()
+            continue
+        }
+        [void]$sb.Append($ch)
+    }
+    $t = $sb.ToString().Trim()
+    if ($t.Length -gt 0) { $items.Add($t) }
+    if ($split -and $items.Count -eq 0) { throw (New-DocException 'usage' "порожній перелік для ${Flag}: жодного елемента між комами") }
+    if ($split) { $Pattern = $items -join '|' }
     try { return [regex]::new($Pattern, $script:Ci) } catch {
         throw (New-DocException 'usage' "некоректний regex для ${Flag}: $($_.Exception.Message)")
     }
@@ -1296,6 +1389,8 @@ function Get-DocHistory {
                     foreach ($w in $domain) { if ($low.Contains($w)) { $isDomain = $true; break } }
                     if (-not $isDomain -and -not $tags.Contains($rule[0])) { $tags.Add($rule[0]) }
                 }
+                # Збіг із -Only сам є міткою: мітки блоку (`KD-4`, голий `B3`) не мусять збігатися з вбудованими.
+                if ($rxOnly -and $tags.Count -eq 0) { $tags.Add('only') }
                 if ($tags.Count -gt 0) { $hits.Add("$($f.Rel):$($i + 1) [$($tags -join ', ')] $(Format-DocClip -Line $line)") }
             }
         }
