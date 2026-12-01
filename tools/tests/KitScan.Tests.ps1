@@ -168,4 +168,33 @@ pwsh -File C:\p\tools\kit.ps1 check
         $md = (Invoke-Scan $repo).Out
         $md | Should -Match '(?m)^\| O\d+ \| `CLAUDE\.md:2` \| `v8storagekit:reconcile` \| v8storagekit:storage-adopt' -Because $md
     }
+
+    It 'Decisions outside ADR: спека, на яку посилається ADR, не рахується; цитата ADR-N у спеці — не посилання; без профілю тека спек знайдена' {
+        $repo = New-Repo 'decisions'
+        $specs = Join-Path $repo 'docs/superpowers/specs'
+        New-Item -ItemType Directory -Path $specs, (Join-Path $repo 'docs/adr') -Force | Out-Null
+        $w = { param($p, $t) Set-Content -LiteralPath (Join-Path $repo $p) -Value $t -Encoding utf8NoBOM }
+        & $w 'docs/superpowers/specs/2026-01-01-first.md' '# перша'
+        & $w 'docs/superpowers/specs/2026-02-02-second.md' "# друга`nКонтекст: ADR-1. Рішення: Х."
+        & $w 'docs/superpowers/specs/2026-03-03-third.md' '# третя без ADR'
+        & $w 'docs/adr/0001-x.md' "# ADR-1`nДжерело: 2026-01-01-first.md"
+        $r = Invoke-Scan $repo
+        $r.Code | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match '## Decisions outside ADR \(2\)' -Because $r.Out
+        $r.Out | Should -Match '2026-02-02-second\.md' -Because $r.Out
+        $r.Out | Should -Match '2026-03-03-third\.md' -Because $r.Out
+        $r.Out | Should -Not -Match '\| `docs/superpowers/specs/2026-01-01-first\.md`' -Because $r.Out
+        # контроль: без теки ADR усі три спеки поза ADR — розділ не (0)
+        Remove-Item -LiteralPath (Join-Path $repo 'docs/adr') -Recurse -Force
+        (Invoke-Scan $repo).Out | Should -Match '## Decisions outside ADR \(3\)'
+    }
+
+    It 'Decisions outside ADR: ні поля docs.specs, ні теки спек — «не перевірено», не (0)' {
+        $repo = New-Repo 'decisions-none'
+        $r = Invoke-Scan $repo
+        $r.Code | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match '## Decisions outside ADR \(не перевірено\)' -Because $r.Out
+        $r.Out | Should -Match 'не перевірено: немає поля docs\.specs' -Because $r.Out
+        $r.Out | Should -Not -Match 'Decisions outside ADR \(0\)'
+    }
 }

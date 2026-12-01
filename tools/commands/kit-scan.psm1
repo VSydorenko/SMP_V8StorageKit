@@ -44,6 +44,9 @@ kit-scan [-Json] [-MinSimilarity <0..1>] [-Memory <тека>]
   Skills        скіли поза плагіном: користувацькі (<CLAUDE_CONFIG_DIR|~/.claude>/skills) і проєктні про
                 1С чи Уніку — копія скіла плагіна (same-name), кандидат на перенесення в плагін (domain)
                 чи інший користувацький скіл (other)
+  Decisions     спеки (docs.specs, інакше docs/superpowers/specs чи docs/specs), на які не посилається іменем файла чи
+                датою з імені жоден файл теки ADR (docs.adr, інакше docs/adr): їхні рішення поза ADR; немає ні поля,
+                ні теки спек — «не перевірено», а не 0. Інформаційний: код виходу не змінює
   Places        теки <репо>-* і <репо>.* поруч із головним checkout: worktree цього репо, інший git-репо
                 чи звичайна тека (її можна перенести в <репо>/.agents/private/)
 
@@ -648,6 +651,55 @@ function Get-ScanSkillOutsideAction {
     }
 }
 
+# ---------- Decisions outside ADR ----------
+
+function Get-ScanDocsDir {
+    <# Тека з поля профілю docs.<поле> (перше значення, якщо масив); $null, коли поля немає чи воно не читається. #>
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Field)
+    try {
+        $v = (Get-KitProfileValue (Get-KitProfile -RepoRoot $Root) "docs.$Field" -Default $null)
+        $v = @($v | ForEach-Object { $_ } | Where-Object { $_ -is [string] -and $_ })
+        if ($v.Count) { return ($v[0] -replace '\\', '/').TrimEnd('/') }
+    } catch { }
+    $null
+}
+
+function Get-ScanDecisions {
+    <#
+        Спеки, на які не посилається жоден файл теки ADR (іменем файла чи датою з імені). Згадка ADR-N у самій
+        спеці ознакою не є: спеки цитують ADR як контекст і мають власні рішення. Немає ні поля docs.specs, ні
+        теки-кандидата — не перевірено (kit-scan працює до появи профілю), а не 0.
+    #>
+    param([Parameter(Mandatory)][string]$Root)
+    $res = [ordered]@{ checked = $false; reason = $null; specsDir = $null; adrDir = $null; rows = @() }
+    $specs = Get-ScanDocsDir -Root $Root -Field 'specs'
+    if (-not $specs) {
+        $specs = @('docs/superpowers/specs', 'docs/specs') | Where-Object { Test-Path -LiteralPath (Join-Path $Root $_) -PathType Container } | Select-Object -First 1
+    }
+    if (-not $specs -or -not (Test-Path -LiteralPath (Join-Path $Root $specs) -PathType Container)) {
+        $res['reason'] = 'немає поля docs.specs у профілі й теки docs/superpowers/specs чи docs/specs'
+        return $res
+    }
+    $adr = Get-ScanDocsDir -Root $Root -Field 'adr'
+    if (-not $adr) { $adr = 'docs/adr' }
+    $res['checked'] = $true; $res['specsDir'] = $specs; $res['adrDir'] = $adr
+    $adrText = [System.Text.StringBuilder]::new()
+    foreach ($f in (Get-ScanFiles -Dir (Join-Path $Root $adr) -Depth 3)) {
+        if ($f.EndsWith('.md')) { [void]$adrText.AppendLine((Read-ScanText -Path $f)) }
+    }
+    $hay = $adrText.ToString()
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($f in (Get-ScanFiles -Dir (Join-Path $Root $specs) -Depth 3)) {
+        if (-not $f.EndsWith('.md')) { continue }
+        $base = [System.IO.Path]::GetFileNameWithoutExtension($f)
+        $date = [regex]::Match($base, '^\d{4}-\d{2}-\d{2}').Value
+        if ($hay.Contains($base) -or ($date -and $hay.Contains($date))) { continue }
+        $rows.Add([ordered]@{ item = (Get-ScanRel -Root $Root -Path $f) })
+    }
+    $res['rows'] = $rows.ToArray()
+    $res
+}
+
 # ---------- Places ----------
 
 function Get-ScanNormPath {
@@ -759,7 +811,7 @@ function ConvertTo-ScanCell {
 }
 
 function Write-ScanMarkdown {
-    param($Root, $Version, $Dup, $Sp, $Obsolete, $SpPlugin, $SpDocs, $Journals, $Mem, $Skills, $Places)
+    param($Root, $Version, $Dup, $Sp, $Obsolete, $SpPlugin, $SpDocs, $Journals, $Mem, $Skills, $Places, $Decisions)
     $o = [System.Collections.Generic.List[string]]::new()
     $o.Add("kit-scan: $Root")
     $o.Add("memory: $($Mem.dir)$(if ($Mem.missing) { ' (немає)' } else { " ($($Mem.total) файлів)" })")
@@ -831,6 +883,19 @@ function Write-ScanMarkdown {
         }
     } else { $o.Add('- немає: ні користувацьких скілів, ні проєктних скілів про 1С поза плагіном') }
     $o.Add('')
+    if ($Decisions.checked) {
+        $o.Add("## Decisions outside ADR ($($Decisions.rows.Count))"); $o.Add('')
+        $o.Add("- спеки з ``$($Decisions.specsDir)``, на які не посилається (іменем файла чи датою з імені) жоден файл ``$($Decisions.adrDir)``; згадка ADR-N у тексті спеки ознакою не є — спека цитує ADR як контекст і має власні рішення")
+        if ($Decisions.rows.Count) {
+            $o.Add(''); $o.Add('| # | spec | class | action |'); $o.Add('| --- | --- | --- | --- |')
+            for ($i = 0; $i -lt $Decisions.rows.Count; $i++) { $o.Add("| R$($i + 1) | ``$(ConvertTo-ScanCell $Decisions.rows[$i].item)`` | ? | ? |") }
+            $o.Add(''); $o.Add('Крок «рішення → ADR» онбордингу (skills/onboarding/references/glossary-adr-bootstrap.md): чинні вагомі рішення цих спек — в ADR, наступними номерами.')
+        }
+    } else {
+        $o.Add('## Decisions outside ADR (не перевірено)'); $o.Add('')
+        $o.Add("- не перевірено: $($Decisions.reason)")
+    }
+    $o.Add('')
     $o.Add("## Places outside the repo ($($Places.rows.Count))"); $o.Add('')
     if ($Places.rows.Count) {
         $label = @{ worktree = 'git worktree цього репо'; 'stale-worktree' = 'застарілий worktree цього репо'; repo = 'інший git-репозиторій'; plain = 'звичайна тека' }
@@ -877,15 +942,17 @@ function Invoke-KitKitScan {
     $mem = Get-ScanMemory -Root $root -Dir $memDir
     $skills = Get-ScanSkillsOutside -Root $root -Kit $kit -IsKitRepo $isKitRepo
     $places = Get-ScanPlaces -Root $root -Main $main
+    $decisions = Get-ScanDecisions -Root $root
 
     if ($a.Named['Json']) {
         $doc = [ordered]@{
             root = ($root -replace '\\', '/'); kitVersion = $version; duplicates = $dup; superpowers = $sp; obsoleteNames = $obsolete
             superpowersPlugin = $spPlugin; superpowersDocs = $spDocs; journals = $journals; memory = $mem; skills = $skills; places = $places
+            decisionsOutsideAdr = $decisions
         }
         Write-KitLine (ConvertTo-Json -InputObject $doc -Depth 10)
     } else {
-        foreach ($l in (Write-ScanMarkdown -Root ($root -replace '\\', '/') -Version $version -Dup $dup -Sp $sp -Obsolete $obsolete -SpPlugin $spPlugin -SpDocs $spDocs -Journals $journals -Mem $mem -Skills $skills -Places $places)) { Write-KitLine $l }
+        foreach ($l in (Write-ScanMarkdown -Root ($root -replace '\\', '/') -Version $version -Dup $dup -Sp $sp -Obsolete $obsolete -SpPlugin $spPlugin -SpDocs $spDocs -Journals $journals -Mem $mem -Skills $skills -Places $places -Decisions $decisions)) { Write-KitLine $l }
         Write-KitNext 'kit-setup -DryRun'
     }
     return 0
