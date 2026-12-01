@@ -41,6 +41,7 @@
 ### Чекліст оновлення проєкту
 
 - [ ] Запустити `kit-scan` і подивитись розділ `Decisions outside ADR`: для кожної названої спеки з чинним рішенням — внести рішення в ADR (глосарій і ADR доповнювати за `skills/onboarding/references/glossary-adr-bootstrap.md`, §4); розділ `(не перевірено)` — вказати теку спек у `docs.specs` профілю `.agents/kit.profile.json`.
+
 ## 2.0.11 — 2026-12-01
 
 ### Що змінилось
