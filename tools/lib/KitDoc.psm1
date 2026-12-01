@@ -929,9 +929,9 @@ function Test-DocAnchorSource {
             $target = Join-DocPath -Root $root -Rel $pathPart
             if (-not (Test-DocPathExists -Path $target)) {
                 # Виняток «колись у git — битий» має пріоритет над обома послабленнями нижче.
-                $wasTracked = Test-DocWasTracked -A $A -Rel $pathPart
-                if (-not $wasTracked -and (Test-DocIgnored -A $A -Rel $pathPart)) { $A.Stats.skipped++; continue }
-                if (-not $wasTracked -and -not $tk.Link -and (Test-DocNotFileLike -Path $pathPart)) {
+                $wasTracked = Test-DocWasTracked -A $A -Rel $base
+                if (-not $wasTracked -and (Test-DocIgnored -A $A -Rel $base)) { $A.Stats.skipped++; continue }
+                if (-not $wasTracked -and -not $tk.Link -and (Test-DocNotFileLike -Path $base)) {
                     Add-DocBroken -Broken $A.Unchecked -Rel $rel -Text $text -Index $at -Message "``$pathPart``"
                     continue
                 }
@@ -1172,7 +1172,7 @@ function Get-DocLineRefKind {
         if ([regex]::IsMatch($Line, '(?<![\w./-])' + [regex]::Escape($name) + '(?![\w-])')) { return 'name' }
     }
     if ($Date -and $Line.Contains($Date)) {
-        if ([regex]::IsMatch($Line, $script:NbL + '(?:спек|план|spec|plan)\p{L}*(?:\s+\p{L}+)?\s+' + [regex]::Escape($Date) + '(?![\d])', $script:Ci)) { return 'label' }
+        if ([regex]::IsMatch($Line, $script:NbL + '(?:(?i:спек|план|spec|plan))\p{L}*(?:\s+\p{L}+)?\s+' + [regex]::Escape($Date) + '(?![\d])', $script:Ci)) { return 'label' }
     }
     return $null
 }

@@ -203,6 +203,22 @@ Describe 'doc — запобіжники' {
             $r.Out | Should -Match '(?m)^- docs/a\.md:4: немає шляху `docs/oldnoext`$' -Because $r.Out
             $r.Out | Should -Match '(?m)^- docs/a\.md:5: немає цілі посилання `old\.log`$' -Because $r.Out
         }
+
+        It 'колись tracked і видалений шлях із суфіксом :N — так само битий, як без суфікса' {
+            $dir = Join-Path $repoU 'docs/olddir'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $dir 'f.txt'), "x`n")
+            [System.IO.File]::WriteAllText((Join-Path $repoU 'bin/gone'), "x`n")
+            git -C $repoU add -f bin/gone docs/olddir/f.txt 2>$null
+            git -C $repoU -c user.name=t -c user.email=t@t commit -q -m olddir 2>$null
+            git -C $repoU rm -q bin/gone docs/olddir/f.txt 2>$null
+            git -C $repoU -c user.name=t -c user.email=t@t commit -q -m olddir-gone 2>$null
+            $doc = "# A`n`n``bin/gone:12```n``docs/olddir/f.txt:3```n"
+            $r = Invoke-AnchorsOn -Doc $doc -Ignore "docs/olddir/`n"
+            $r.Code | Should -Be 1 -Because $r.Out
+            $r.Out | Should -Match '(?m)^- docs/a\.md:3: немає шляху `bin/gone:12`$' -Because $r.Out
+            $r.Out | Should -Match '(?m)^- docs/a\.md:4: немає шляху `docs/olddir/f\.txt:3`$' -Because $r.Out
+        }
     }
 
     Context 'refs і history: мітки спеки й блоку (#70)' {
@@ -215,7 +231,7 @@ Describe 'doc — запобіжники' {
             [System.IO.File]::WriteAllText((Join-Path $repoL '.agents/kit.profile.json'), '{ "docs": { "docs": "docs" } }')
             [System.IO.File]::WriteAllText((Join-Path $repoL 'docs/specs/2026-09-17-x.md'), "# Спека`n")
             # Файл із міткою дати — без `](`: інакше префільтр refs пропустив би його не через мітку.
-            [System.IO.File]::WriteAllText((Join-Path $repoL 'docs/notes.md'), "# N`n`nдив. спека 2026-09-17 §4`nа також спека kit 2026-09-17 §4.4`nчужа спека 2026-10-01 §4`nспека a b 2026-09-17`n")
+            [System.IO.File]::WriteAllText((Join-Path $repoL 'docs/notes.md'), "# N`n`nдив. спека 2026-09-17 §4`nа також спека kit 2026-09-17 §4.4`nчужа спека 2026-10-01 §4`nспека a b 2026-09-17`nСпека 2026-09-17 §4`n")
             [System.IO.File]::WriteAllText((Join-Path $repoL 'src/a.ps1'), (@(
                         '# B3 Task 1 тут'
                         '# див. блок B5'
@@ -242,7 +258,8 @@ Describe 'doc — запобіжники' {
             $r.Out | Should -Match '(?m)^  docs/notes\.md:4 \[doc, label\] ' -Because $r.Out
             $r.Out | Should -Not -Match 'notes\.md:5' -Because $r.Out
             $r.Out | Should -Not -Match 'notes\.md:6' -Because $r.Out
-            $r.Out | Should -Match 'посилань: 2' -Because $r.Out
+            $r.Out | Should -Match '(?m)^  docs/notes\.md:7 \[doc, label\] ' -Because $r.Out
+            $r.Out | Should -Match 'посилань: 3' -Because $r.Out
         }
 
         It 'history -Code: блок, рішення, сесія й «БЛОК Task N» ловляться без -Only' {
