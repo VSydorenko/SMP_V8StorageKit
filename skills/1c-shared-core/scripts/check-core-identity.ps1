@@ -8,7 +8,9 @@
 Перелік (-List) — текстовий файл, рядок на перевірку: <перевірка> <шлях відносно кореня редакції> [аргумент].
 Порожні рядки й рядки з # пропускаються. Перевірки:
   uuid      — UUID кореневого об'єкта XML однаковий в усіх редакціях;
-  bytes     — файл побайтово однаковий в усіх редакціях;
+  bytes     — файл побайтово однаковий в усіх редакціях; для *.xml — після канонізації платформи (Get-CanonicalXml):
+              оголошення xmlns кореня порівнюються лише для вживаних префіксів; невживані ігноруються; ряди сусідніх
+              <v8:Type> — як множина;
   function  — текст процедури чи функції <аргумент> побайтово однаковий: коментарі й директиви над
               оголошенням і тіло до КонецПроцедуры/КонецФункции;
   child     — UUID дочірнього елемента (реквізит, ресурс) з іменем <аргумент> однаковий в усіх редакціях;
@@ -52,6 +54,61 @@ if ($bases.Count -gt 0 -and $bases.Count -ne $editions.Count) { Stop-Call '-Base
 
 function Read-Text([string]$Path) { [System.IO.File]::ReadAllText($Path, $Utf8) }
 
+# Канонічний вигляд XML для перевірки bytes: платформа при вивантаженні довільно впорядковує те, що не змінює змісту.
+#  1) оголошення xmlns кореня порівнюються лише для вживаних префіксів; невживані ігноруються. Набір і порядок
+#     оголошень платформа визначає за вмістом форми, тож вони йдуть одним рядом одразу за ім'ям кореня: default xmlns
+#     (завжди), далі вживані xmlns:<p> з URI, відсортовані за префіксом. Вживаний — «p:» будь-де в решті файлу (ім'я
+#     елемента чи атрибута, значення, текст), ліворуч не літера, цифра, «_», «.» чи «-»; хибний збіг дає лише зайву
+#     розбіжність. Оголошення на вкладених елементах — побайтово;
+#  2) ряд сусідніх елементів <v8:Type> (між ними лише пробіли — тож один батьківський елемент) порівнюється як множина:
+#     елементи сортуються, роздільники ряду лишаються з першого входження.
+# Усе інше — побайтово, у тому числі BOM, кінці рядків і порядок решти елементів.
+function Get-CanonicalXml([string]$Text) {
+    $root = [regex]::Match($Text, '<(?![?!])([^>\s/]+)(?:\s+[^>]*)?>')
+    if ($root.Success) {
+        $declRx = '\s+xmlns(?::([\w.-]+))?="([^"]*)"'
+        $decls = [regex]::Matches($root.Value, $declRx)
+        $bare = [regex]::Replace($root.Value, $declRx, '')
+        $rest = $Text.Substring(0, $root.Index) + $bare + $Text.Substring($root.Index + $root.Length)
+        $keys = [System.Collections.Generic.List[string]]::new()
+        $texts = [System.Collections.Generic.List[string]]::new()
+        foreach ($d in $decls) {
+            $p = $d.Groups[1].Value
+            if ($d.Groups[1].Success -and -not [regex]::IsMatch($rest, '(?<![\p{L}\p{N}_.-])' + [regex]::Escape($p) + ':')) { continue }
+            $keys.Add($p)
+            $texts.Add($(if ($d.Groups[1].Success) { " xmlns:$p=`"$($d.Groups[2].Value)`"" } else { " xmlns=`"$($d.Groups[2].Value)`"" }))
+        }
+        $k = $keys.ToArray(); $t = $texts.ToArray()
+        [Array]::Sort($k, $t, [System.StringComparer]::Ordinal)
+        $name = $root.Groups[1].Value
+        $tag = '<' + $name + ($t -join '') + $bare.Substring(1 + $name.Length)
+        $Text = $Text.Substring(0, $root.Index) + $tag + $Text.Substring($root.Index + $root.Length)
+    }
+    $run = [regex]::new('<v8:Type>[^<]*</v8:Type>(?:\s*<v8:Type>[^<]*</v8:Type>)+')
+    $Text = $run.Replace($Text, {
+            param($m)
+            $items = [regex]::Matches($m.Value, '<v8:Type>[^<]*</v8:Type>') | ForEach-Object { $_.Value }
+            # @(): за одного роздільника конвеєр дав би рядок, і $seps[0] став би його першим символом.
+            $seps = @([regex]::Matches($m.Value, '</v8:Type>(\s*)<v8:Type>') | ForEach-Object { $_.Groups[1].Value })
+            $sorted = [string[]]@($items)
+            [Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+            $sb = [System.Text.StringBuilder]::new($sorted[0])
+            for ($i = 1; $i -lt $sorted.Count; $i++) { [void]$sb.Append($seps[$i - 1]).Append($sorted[$i]) }
+            $sb.ToString()
+        })
+    $Text
+}
+
+function Get-FileHashText([string]$Path) {
+    $bytes = if ($Path.EndsWith('.xml', [StringComparison]::OrdinalIgnoreCase)) {
+        # GetString не відкидає BOM (на відміну від ReadAllText): його наявність теж порівнюється.
+        $Utf8.GetBytes((Get-CanonicalXml ($Utf8.GetString([System.IO.File]::ReadAllBytes($Path)))))
+    } else {
+        [System.IO.File]::ReadAllBytes($Path)
+    }
+    [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
+}
+
 function Get-RootUuid([string]$Path) {
     $m = [regex]::Match((Read-Text $Path), '<MetaDataObject[^>]*>\s*<\w+ uuid="([0-9a-f-]{36})"')
     if (-not $m.Success) { throw "немає uuid кореневого елемента: $Path" }
@@ -91,7 +148,7 @@ function Get-Value([string]$Kind, [string]$Root, [string]$Rel, [string]$Arg) {
     $path = Join-Path $Root $Rel
     switch ($Kind) {
         'uuid' { Get-RootUuid $path }
-        'bytes' { [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.IO.File]::ReadAllBytes($path))) }
+        'bytes' { Get-FileHashText $path }
         'function' { Get-MethodText $path $Arg }
         'child' { Get-ChildUuid $path $Arg }
     }

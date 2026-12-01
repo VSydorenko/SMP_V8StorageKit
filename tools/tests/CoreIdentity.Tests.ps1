@@ -96,6 +96,53 @@ Describe 'check-core-identity.ps1 — ідентичність ядра' {
         $r.ExitCode | Should -Be 1
     }
 
+    Context 'bytes для *.xml — канонізація вивантаження платформи' {
+        BeforeAll {
+            $script:FormXml = @(
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Form {0} version="{1}">'
+                "`t<Attributes>"
+                "`t`t<Attribute name=`"А`">"
+                "`t`t`t<Type>"
+                "`t`t`t`t{2}"
+                "`t`t`t</Type>"
+                "`t`t</Attribute>"
+                "`t</Attributes>"
+                '</Form>'
+            ) -join "`r`n"
+            $script:NsA = 'xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns:dcssch="http://v8.1c.ru/8.1/data-composition-system/schema"'
+            $script:TypeSep = "`r`n`t`t`t`t"
+            function script:Get-Types([string[]]$Names) { ($Names | ForEach-Object { "<v8:Type>cfg:CatalogRef.$_</v8:Type>" }) -join $script:TypeSep }
+            # Дві редакції з формою: перша — еталон, друга — як вивантажила б платформа з іншим порядком.
+            function script:Invoke-FormCheck([string]$Name, [string]$Ns, [string]$Version, [string[]]$Types) {
+                $a = New-Edition "fa-$Name"; $b = New-Edition "fb-$Name"
+                Write-Utf8 (Join-Path $a.Root 'Forms/Ф.xml') ($script:FormXml -f $script:NsA, '2.17', (Get-Types @('Альфа', 'Бета')))
+                Write-Utf8 (Join-Path $b.Root 'Forms/Ф.xml') ($script:FormXml -f $Ns, $Version, (Get-Types $Types))
+                Invoke-Check @($a, $b) @('bytes Forms/Ф.xml')
+            }
+        }
+
+        It 'зміст той самий — код 0: <Case>' -ForEach @(
+            @{ Case = 'інший набір і порядок xmlns кореня, порядок сусідніх v8:Type'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns="http://v8.1c.ru/8.3/xcf/logform"' }
+            @{ Case = 'невживаний префікс з іншим URI'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns="http://v8.1c.ru/8.3/xcf/logform" xmlns:dcssch="http://example.org/other"' }
+        ) {
+            $r = Invoke-FormCheck "p-$($Case.GetHashCode())" $Ns '2.17' @('Бета', 'Альфа')
+            $r.Diff.Count | Should -Be 0
+            $r.ExitCode | Should -Be 0
+        }
+
+        It 'зміна змісту за тієї самої перестановки — код 1: <Case>' -ForEach @(
+            @{ Case = 'версія форми'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns="http://v8.1c.ru/8.3/xcf/logform"'; Version = '2.18'; Types = @('Бета', 'Альфа') }
+            @{ Case = 'ім''я типу'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns="http://v8.1c.ru/8.3/xcf/logform"'; Version = '2.17'; Types = @('Гамма', 'Альфа') }
+            @{ Case = 'видалений v8:Type'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns="http://v8.1c.ru/8.3/xcf/logform"'; Version = '2.17'; Types = @('Альфа') }
+            @{ Case = 'змінено URI вживаного префікса'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/other" xmlns="http://v8.1c.ru/8.3/xcf/logform"'; Version = '2.17'; Types = @('Бета', 'Альфа') }
+        ) {
+            $r = Invoke-FormCheck "m-$($Case.GetHashCode())" $Ns $Version $Types
+            $r.Diff.Count | Should -Be 1
+            $r.ExitCode | Should -Be 1
+        }
+    }
+
     It 'помилка виклику чи переліку — код 2: <Case>' -ForEach @(
         @{ Case = 'невідома перевірка'; Lines = @('bites CommonModules/М.xml'); One = $false; NoBases = $false }
         @{ Case = 'одна редакція'; Lines = @('bytes CommonModules/М.xml'); One = $true; NoBases = $false }
