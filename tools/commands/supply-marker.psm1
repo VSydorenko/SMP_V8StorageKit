@@ -28,6 +28,9 @@ function Invoke-KitSupplyMarker {
 
     if (-not $Source) { throw 'supply-marker потребує -Source <ключ основної конфігурації>: позначка поставки пишеться рівно одному набору.' }
     $src = @(Select-KitSources -Context $Context -Workspace $Workspace -Source $Source)[0]
+    if ($src.Truth -eq 'derived') {
+        throw "supply-marker: '$($src.Key)' — похідний набір: позначки поставки не буває (дерево збирає проєкт, а не повний pull Уніки)."
+    }
     if ($src.Type -ne 'CONFIGURATION') {
         throw "supply-marker: '$($src.Key)' — $($src.Type), а позначка поставки буває лише в наборі CONFIGURATION."
     }
