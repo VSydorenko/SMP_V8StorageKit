@@ -44,8 +44,8 @@ kit-scan [-Json] [-MinSimilarity <0..1>] [-Memory <тека>]
   Skills        скіли поза плагіном: користувацькі (<CLAUDE_CONFIG_DIR|~/.claude>/skills) і проєктні про
                 1С чи Уніку — копія скіла плагіна (same-name), кандидат на перенесення в плагін (domain)
                 чи інший користувацький скіл (other)
-  Decisions     спеки (docs.specs, інакше docs/superpowers/specs чи docs/specs), на які не посилається іменем файла чи
-                датою з імені жоден файл теки ADR (docs.adr, інакше docs/adr): їхні рішення поза ADR; немає ні поля,
+  Decisions     спеки (docs.specs, інакше docs/superpowers/specs чи docs/specs), на які не посилається повним іменем файла
+                (з межами слова) жоден файл теки ADR (docs.adr, інакше docs/adr): їхні рішення поза ADR; немає ні поля,
                 ні теки спек — «не перевірено», а не 0. Інформаційний: код виходу не змінює
   Places        теки <репо>-* і <репо>.* поруч із головним checkout: worktree цього репо, інший git-репо
                 чи звичайна тека (її можна перенести в <репо>/.agents/private/)
@@ -666,7 +666,7 @@ function Get-ScanDocsDir {
 
 function Get-ScanDecisions {
     <#
-        Спеки, на які не посилається жоден файл теки ADR (іменем файла чи датою з імені). Згадка ADR-N у самій
+        Спеки, на які не посилається жоден файл теки ADR (повним іменем файла з межами слова). Згадка ADR-N у самій
         спеці ознакою не є: спеки цитують ADR як контекст і мають власні рішення. Немає ні поля docs.specs, ні
         теки-кандидата — не перевірено (kit-scan працює до появи профілю), а не 0.
     #>
@@ -692,8 +692,12 @@ function Get-ScanDecisions {
     foreach ($f in (Get-ScanFiles -Dir (Join-Path $Root $specs) -Depth 3)) {
         if (-not $f.EndsWith('.md')) { continue }
         $base = [System.IO.Path]::GetFileNameWithoutExtension($f)
-        $date = [regex]::Match($base, '^\d{4}-\d{2}-\d{2}').Value
-        if ($hay.Contains($base) -or ($date -and $hay.Contains($date))) { continue }
+        # Згадка — лише повне ім'я файла (з датою й слагом) з межами слова; сама дата чи коротке слово не збіг.
+        # Ім'я без дати («design») як голе слово — звичайне слово тексту, тож для нього обов'язкове розширення .md.
+        $name = [regex]::Escape($base)
+        if (-not [regex]::IsMatch($base, '^\d{4}-\d{2}-\d{2}-')) { $name += '\.md' }
+        $pat = '(?<![\p{L}\p{N}_-])' + $name + '(?![\p{L}\p{N}_-])'
+        if ([regex]::IsMatch($hay, $pat, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) { continue }
         $rows.Add([ordered]@{ item = (Get-ScanRel -Root $Root -Path $f) })
     }
     $res['rows'] = $rows.ToArray()
@@ -885,7 +889,7 @@ function Write-ScanMarkdown {
     $o.Add('')
     if ($Decisions.checked) {
         $o.Add("## Decisions outside ADR ($($Decisions.rows.Count))"); $o.Add('')
-        $o.Add("- спеки з ``$($Decisions.specsDir)``, на які не посилається (іменем файла чи датою з імені) жоден файл ``$($Decisions.adrDir)``; згадка ADR-N у тексті спеки ознакою не є — спека цитує ADR як контекст і має власні рішення")
+        $o.Add("- спеки з ``$($Decisions.specsDir)``, на які не посилається (повним іменем файла з межами слова) жоден файл ``$($Decisions.adrDir)``; згадка ADR-N у тексті спеки ознакою не є — спека цитує ADR як контекст і має власні рішення")
         if ($Decisions.rows.Count) {
             $o.Add(''); $o.Add('| # | spec | class | action |'); $o.Add('| --- | --- | --- | --- |')
             for ($i = 0; $i -lt $Decisions.rows.Count; $i++) { $o.Add("| R$($i + 1) | ``$(ConvertTo-ScanCell $Decisions.rows[$i].item)`` | ? | ? |") }

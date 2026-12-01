@@ -189,6 +189,26 @@ pwsh -File C:\p\tools\kit.ps1 check
         (Invoke-Scan $repo).Out | Should -Match '## Decisions outside ADR \(3\)'
     }
 
+    It 'Decisions outside ADR: сама дата («рішення власника» + дата) не ховає спеку з цією датою' {
+        $repo = New-Repo 'decisions-date'
+        New-Item -ItemType Directory -Path (Join-Path $repo 'docs/superpowers/specs'), (Join-Path $repo 'docs/adr') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'docs/superpowers/specs/2026-01-01-first.md') -Value '# перша' -Encoding utf8NoBOM
+        Set-Content -LiteralPath (Join-Path $repo 'docs/adr/0001-x.md') -Value "# ADR-1`nрішення власника 2026-01-01" -Encoding utf8NoBOM
+        $r = Invoke-Scan $repo
+        $r.Out | Should -Match '## Decisions outside ADR \(1\)' -Because $r.Out
+        $r.Out | Should -Match '2026-01-01-first\.md' -Because $r.Out
+    }
+
+    It 'Decisions outside ADR: коротке слово в ADR («design») не ховає спеку design.md' {
+        $repo = New-Repo 'decisions-word'
+        New-Item -ItemType Directory -Path (Join-Path $repo 'docs/superpowers/specs'), (Join-Path $repo 'docs/adr') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'docs/superpowers/specs/design.md') -Value '# design' -Encoding utf8NoBOM
+        Set-Content -LiteralPath (Join-Path $repo 'docs/adr/0001-x.md') -Value "# ADR-1`nНаш design простий." -Encoding utf8NoBOM
+        $r = Invoke-Scan $repo
+        $r.Out | Should -Match '## Decisions outside ADR \(1\)' -Because $r.Out
+        $r.Out | Should -Match 'specs/design\.md' -Because $r.Out
+    }
+
     It 'Decisions outside ADR: ні поля docs.specs, ні теки спек — «не перевірено», не (0)' {
         $repo = New-Repo 'decisions-none'
         $r = Invoke-Scan $repo
