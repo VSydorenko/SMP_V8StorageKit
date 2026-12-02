@@ -5,9 +5,7 @@
 # Рядки з # ігноруються.
 review-pack
 sdd
-session-cost
 kit-setup
 doc
-track
 pr-gate
 codex-audit

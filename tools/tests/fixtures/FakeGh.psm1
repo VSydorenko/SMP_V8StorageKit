@@ -1,5 +1,5 @@
 #Requires -Version 7
-# Фальшивий `gh.exe` для тестів команд процесу (track, pr-gate): крихітний exe, зібраний csc.exe з
+# Фальшивий `gh.exe` для тестів команд процесу (pr-gate): крихітний exe, зібраний csc.exe з
 # .NET Framework (є на кожній Windows). Чому exe, а не gh.cmd: cmd.exe читає `&` у
 # `?state=all&per_page=100` як роздільник команд і ріже аргумент до того, як його побачить
 # фальшивка. Invoke-KitGh шукає gh через Get-Command, тож підхоплює саме його, коли теку з ним

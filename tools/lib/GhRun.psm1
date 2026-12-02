@@ -5,7 +5,7 @@
     workflow немає в жодному репозиторії власника, тож `listRuns`, `summarizeRuns`, проб очікування
     CI і `resolveSha` з оригіналу не переносились.
 
-    Контракт (кличуть pr-gate, track, session-board):
+    Контракт (кличуть pr-gate, session-board):
       Invoke-KitGh -Arguments <string[]> [-TimeoutSec 120] [-Json] [-Repo] [-InputText] [-Cwd]
         -> stdout (trim); з -Json — розібраний об'єкт (порожній stdout -> $null).
       gh відсутній або не залогінений       -> виняток KitGhUnavailable (викликач дає код 3);

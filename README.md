@@ -267,9 +267,7 @@ Kit працює лише з форматом Designer. Вихідники в ED
 | `review-pack` | Пакет для рецензента: лише зміни гілки | `review-pack <base> [<head>]`, `review-pack -Branch` |
 | `doc` | Читання документа частинами, пошук | `doc <файл>`, `doc <файл> §N`, `doc find` |
 | `pr-gate` | Життя PR і worktree | `start <issue> [<slug>]`, `open [-Draft]`, `ready`, `land <pr>`, `cleanup`, `scratch add\|rm` |
-| `track` | Статус і структура в GitHub | `track status`, `track spec <спека>`, `track milestone <назва>` |
 | `session-board` | Дошка сесій для архітектора | `session-board [-Fetch]` |
-| `session-cost` | Вартість сесій | `session-cost -By model\|agent\|day` |
 | `kit-setup` | Підключення процесу до проєкту, відставання версії, застарілі імена | `kit-setup -DryRun`, `kit-setup -DryRun -Json` |
 
 Контракт кодів — той самий, що в команд сховища (`0` — так, `1` — зупинка, `2` — помилка виклику,
