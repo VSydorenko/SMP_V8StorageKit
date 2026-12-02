@@ -103,16 +103,6 @@ Export-ModuleMember -Function Invoke-KitProbe
     }
 
 
-    It 'verify -Version 0 поза git-репозиторієм — помилка ValidateRange до префлайту, код 2' {
-        # Без перевірки до префлайту код залежав би від стану репозиторію: тут префлайт зупинив би кодом 1.
-        $dir = Join-Path $TestDrive 'validate-nogit'
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        $r = Invoke-Kit @('verify', '-RepoRoot', $dir, '-Version', '0')
-        $r.ExitCode | Should -Be 2 -Because $r.Output
-        $r.Output | Should -BeLike '*-Version*'
-        $r.Output | Should -Not -BeLike '*.git*'
-    }
-
     It 'команда кидає виняток усередині — код 1, повідомлення показано, не сирий стек' {
         $r = Invoke-Kit @('probe', '-RepoRoot', $script:Repo, '-Throw')
         $r.ExitCode | Should -Be 1
@@ -294,7 +284,7 @@ Describe 'Контракт кодів — кожен код справжньою
 
     It 'код <Code>: <Case>' -ForEach @(
         @{ Code = 0; Case = 'check справного репозиторію'; Cwd = 'Good'; Run = { @('check', '-RepoRoot', $script:Good) + $script:Machine } }
-        @{ Code = 1; Case = 'verify поза git-репозиторієм — зупинка префлайту'; Cwd = 'Plain'; ErrLike = 'verify: ERROR *'; Run = { @('verify', '-RepoRoot', $script:Plain) } }
+        @{ Code = 1; Case = 'sync поза git-репозиторієм — зупинка префлайту'; Cwd = 'Plain'; ErrLike = 'sync: ERROR *'; Run = { @('sync', '-RepoRoot', $script:Plain) } }
         @{ Code = 2; Case = 'check з невідомим параметром — помилка виклику'; Cwd = 'Good'; ErrLike = 'check: ERROR *-Bogus*'; Run = { @('check', '-RepoRoot', $script:Good, '-Bogus', '1') } }
         @{ Code = 3; Case = 'pr-gate start без workspace.mode у профілі — не перевірено'; Cwd = 'NoProfile'; ErrLike = 'pr-gate: ERROR *workspace.mode*'; Run = { @('pr-gate', 'start', 'x') } }
         @{ Code = 4; Case = 'session-check: дзеркало не злите в main — є наступний крок'; Cwd = 'Unmerged'; Run = { @('session-check', '-RepoRoot', $script:Unmerged) + $script:Machine } }

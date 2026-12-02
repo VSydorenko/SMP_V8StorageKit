@@ -16,6 +16,7 @@ pub mod config;
 pub mod doc;
 pub mod gh;
 pub mod git;
+pub mod git_merge;
 pub mod hooks;
 // `kit kit-setup`: підключення проєкту до процесу (ADR-0027 п. 3).
 pub mod kit_setup;
@@ -25,6 +26,8 @@ pub mod ojson;
 pub mod install_hooks;
 // Безпечний шлях роботи й єдине місце рекурсивного видалення тек (ADR-0023 п. 1).
 pub mod path_safety;
+// Платформа 1С (`1cv8.exe`, DESIGNER): єдине місце запуску; лише операції, які кличе `verify`.
+pub mod platform;
 pub mod pr_gate;
 pub mod proc;
 pub mod profile;
@@ -45,6 +48,9 @@ pub mod supply_marker;
 pub mod tree_backup;
 pub mod tree_compare;
 pub mod unica;
+pub mod unica_step;
+// `kit verify`: інваріант «<ref> ≡ сховище».
+pub mod verify;
 
 /// Хук паніки всього `kit.exe` (ADR-0014, ADR-0021 п. 5): невиловлена паніка друкує сталий текст без payload і місця.
 /// Повідомлення паніки цитує дані (зріз рядка не на межі символу друкує сам рядок), а хук вклеює stderr у

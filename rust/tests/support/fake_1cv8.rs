@@ -19,12 +19,17 @@
 //    "infobases": [ { "ib": "<шлях бази як у /F чи File=>", "extension": "<ім'я або порожньо>",
 //                     "files": { … } } ],
 //    "failures":  [ { "op": "<операція>", "version": 2, "extension": "ExtA", "storage": "<шлях>", "ib": "<шлях>",
-//                     "exit": 1, "out": "<текст у /Out>" } ]
+//                     "exit": 1, "out": "<текст у /Out>" } ],
+//    "hooks":     [ { "op": "<операція>", "run": ["<програма>", "<аргумент>", …] } ]
 //  }
 // Операції: CreateInfobase, Report, Bind, Unbind, UpdateCfg, DumpConfigToFiles, DumpCfg, LoadCfg, LoadConfigFromFiles.
 // Збій спрацьовує, коли збігаються op і кожне задане поле (шляхи — без регістру й кінцевого `\`); перший збіг — його
 // `exit` (типово 1) і `out`. Для DumpConfigToFiles і DumpCfg `version` — версія, що стоїть у базі (UpdateCfg). Невідома
 // команда — код 64.
+//
+// `hooks` — дії поза платформою: після операції `op` (і після запису в журнал) фальшива платформа запускає програму
+// `run` з аргументами й чекає її завершення; код і вивід програми ігноруються. Так тест робить чужу зміну (наприклад,
+// коміт у git) у вікні між вивантаженням і наступним кроком команди kit. Хук спрацьовує після кожного виклику `op`.
 //
 // DumpConfigToFiles бере файли версії, що стоїть у базі (state.json), а для бази без версії — запис `infobases` (без
 // поля `extension` — будь-яке розширення). Нічого не знайдено — збій, а не порожня тека: порожній дамп задають явним
@@ -413,6 +418,15 @@ fn main() {
     {
         let line = json!({ "argv": args, "op": op, "exit": code });
         let _ = writeln!(journal, "{line}");
+    }
+    for hook in arr(&scenario, "hooks") {
+        if text(hook, "op") != op {
+            continue;
+        }
+        let argv: Vec<&str> = arr(hook, "run").iter().filter_map(Value::as_str).collect();
+        if let Some((program, rest)) = argv.split_first() {
+            let _ = std::process::Command::new(program).args(rest).status();
+        }
     }
     if let Some(log) = value_after(&args, "/Out") {
         let _ = fs::write(log, out.as_bytes());

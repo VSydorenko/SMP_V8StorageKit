@@ -32,7 +32,7 @@ mod subagent_start;
 
 use kit::{
     adopt, check, cli, config, doc, install_hooks, kit_setup, pr_gate, profile, review_pack,
-    runner, sdd, session_board, session_check, supply_marker, unica,
+    runner, sdd, session_board, session_check, supply_marker, unica, verify,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -91,6 +91,7 @@ fn print_help(root: Option<&Path>) {
     names.push(pr_gate::COMMAND.to_string());
     names.push(install_hooks::COMMAND.to_string());
     names.push(supply_marker::COMMAND.to_string());
+    names.push(verify::COMMAND.to_string());
     names.sort();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
@@ -438,6 +439,47 @@ fn adopt_command(args: &[String]) -> i32 {
     adopt::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
 }
 
+/// `-Version`: ціле від 1 (`ValidateRange` у PowerShell-версії); інакше код 2.
+fn version_arg(parsed: &cli::Parsed) -> Option<u64> {
+    str_arg(parsed, "Version").map(|v| match v.trim().parse::<u64>() {
+        Ok(n) if n >= 1 => n,
+        _ => fail(
+            verify::COMMAND,
+            &format!("-Version: значення '{v}' не є цілим числом від 1"),
+            2,
+        ),
+    })
+}
+
+/// `kit verify [-RepoRoot p] [-Workspace w] [-Source s] [-Ref r] [-Version n] [-RunnerPath p] [-Apply]`: префлайт
+/// `Mode::Strict` → `verify::run`. Коди: 0 — рівні чи звіряти нічого; 1 — зупинка (`verify: ERROR …`); 2 — помилка
+/// виклику (зокрема `-Version` без числа чи менше 1); 4 — є наступний крок (звірочний коміт, push, розбір).
+fn verify_command(args: &[String]) -> i32 {
+    const NAME: &str = verify::COMMAND;
+    let Some((parsed, ctx)) = storage_command_checked(
+        NAME,
+        args,
+        &["Workspace", "Source", "Ref", "Version", "RunnerPath"],
+        &|p| {
+            let _ = version_arg(p);
+        },
+    ) else {
+        return 0;
+    };
+    let version = version_arg(&parsed);
+    let opts = verify::Options {
+        workspace: str_arg(&parsed, "Workspace"),
+        source: str_arg(&parsed, "Source"),
+        apply: switch_arg(&parsed, "Apply"),
+        reference: str_arg(&parsed, "Ref"),
+        version,
+        runner_path: str_arg(&parsed, "RunnerPath")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+    };
+    verify::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
 /// `kit install-hooks [-RepoRoot p] [-Apply]`: префлайт `Mode::Strict` → `install_hooks::run`. `-Workspace`/`-Source`
 /// не приймаються свідомо: git-хуки ставляться на весь репозиторій (помилка виклику, код 2).
 /// Коди: 0 — покладено чи прев'ю; 1 — зупинка чи error аудиту; 2 — помилка виклику; 3 — аудит не вдався.
@@ -471,6 +513,17 @@ fn storage_command(
     args: &[String],
     names: &[&'static str],
 ) -> Option<(cli::Parsed, config::Context)> {
+    storage_command_checked(name, args, names, &|_| {})
+}
+
+/// `storage_command` з перевіркою значень параметрів ДО префлайту (як `ValidateRange` у PowerShell): помилка виклику
+/// (код 2) не залежить від стану репозиторію.
+fn storage_command_checked(
+    name: &str,
+    args: &[String],
+    names: &[&'static str],
+    validate: &dyn Fn(&cli::Parsed),
+) -> Option<(cli::Parsed, config::Context)> {
     let mut spec: Vec<(&str, cli::Kind)> = vec![("RepoRoot", cli::Kind::Str)];
     spec.extend(names.iter().map(|n| (*n, cli::Kind::Str)));
     spec.push(("Apply", cli::Kind::Switch));
@@ -500,6 +553,7 @@ fn storage_command(
             2,
         );
     }
+    validate(&parsed);
     let repo_root = match str_arg(&parsed, "RepoRoot") {
         Some(r) => PathBuf::from(r),
         None => std::env::current_dir()
@@ -828,6 +882,9 @@ fn main() {
     }
     if is_command(&command, supply_marker::COMMAND) {
         exit(supply_marker_command(&tokens[1..]));
+    }
+    if is_command(&command, verify::COMMAND) {
+        exit(verify_command(&tokens[1..]));
     }
     if is_command(&command, adopt::COMMAND) {
         exit(adopt_command(&tokens[1..]));

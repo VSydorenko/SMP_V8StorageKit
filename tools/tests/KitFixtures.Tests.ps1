@@ -43,7 +43,7 @@ Describe 'фікстура Invoke-KitCommand — спільний виклик k
         try {
             $env:PATH = "$($fake.Bin);$env:PATH"
             $env:FAKE_PWSH_MARKER = $fake.Marker
-            & (Get-KitExe -Kit $script:Kit) verify -RepoRoot $repo 2>&1 | Out-Null
+            & (Get-KitExe -Kit $script:Kit) sync -RepoRoot $repo 2>&1 | Out-Null
         } finally {
             $env:PATH = $saved.PATH
             if ($null -eq $saved.M) { Remove-Item Env:FAKE_PWSH_MARKER -ErrorAction SilentlyContinue } else { $env:FAKE_PWSH_MARKER = $saved.M }
@@ -89,6 +89,7 @@ Describe 'фікстура Invoke-KitCommand — спільний виклик k
             @{ Route = 'session-board'; Given = 'Session-Board'; Rest = @() }
             @{ Route = 'config-preflight'; Given = 'Config-Preflight'; Rest = @('-Help') }
             @{ Route = 'runner-exec'; Given = 'Runner-Exec'; Rest = @() }
+            @{ Route = 'verify'; Given = 'Verify'; Rest = @('-Help') }
             @{ Route = 'tool-verdicts'; Given = 'Tool-Verdicts'; Rest = @('-Help') }
             @{ Route = 'source-fingerprint'; Given = 'Source-Fingerprint'; Rest = @() }
         ) {
@@ -99,8 +100,8 @@ Describe 'фікстура Invoke-KitCommand — спільний виклик k
             $mixed.ExitCode | Should -Be $lower.ExitCode
             if ($Route -in 'check', 'session-check', 'tool-verdicts', 'runner-exec') { $mixed.Output | Should -Be $lower.Output }
         }
-        It 'контроль: неперенесена команда в іншому регістрі (Verify) іде в pwsh — маркер є' {
-            (Invoke-WithFakePwsh @('Verify', '-RepoRoot', $script:CaseRepo)).Launched | Should -BeTrue
+        It 'контроль: неперенесена команда в іншому регістрі (Sync) іде в pwsh — маркер є' {
+            (Invoke-WithFakePwsh @('Sync', '-RepoRoot', $script:CaseRepo)).Launched | Should -BeTrue
         }
         It 'маска userinfo: kit.exe Check друкує tcp://***@host, а не шлях з паролем' {
             $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'case-userinfo') -WithHooks -WithGitignore -OverlayText "storages:`n  Alpha_SMB: 'tcp://user:MARKZ9@host/x'"

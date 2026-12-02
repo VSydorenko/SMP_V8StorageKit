@@ -36,6 +36,36 @@ use std::path::{Path, PathBuf};
 /// Приватна функція модуля `runner`, що будує `Command` раннера: єдине дозволене там динамічне `Command::new`.
 const RUNNER_BUILDER: &str = "runner_command";
 
+/// Третє правило тієї ж схеми — «платформа 1С (`1cv8.exe`) запускається лише в модулі `platform`»:
+///  (ж) рядковий літерал, останній сегмент шляху якого (після `/` чи `\`) дорівнює без регістру `1cv8`, `1cv8.exe`,
+///      `1cv8c`, `1cv8c.exe` — поза модулем `platform` це порушення; у модулі — позитивний двійник;
+///  (з) будь-де (літерал чи ідентифікатор) підрядок операції запису у сховище конфігурацій без регістру: `BindCfg`
+///      (охоплює й `UnbindCfg`), `ConfigurationRepositoryCommit`, `ConfigurationRepositoryLock`,
+///      `ConfigurationRepositoryUnlockObjects` — kit у сховище не пише, тож у Rust-коді їх немає взагалі.
+/// Динамічний `Command::new` у модулі `platform` — рівно один, у приватній функції `platform_command`.
+const PLATFORM_BUILDER: &str = "platform_command";
+const STORAGE_WRITE_WORDS: [&str; 5] = [
+    "BindCfg",
+    "UnbindCfg",
+    "ConfigurationRepositoryCommit",
+    "ConfigurationRepositoryLock",
+    "ConfigurationRepositoryUnlockObjects",
+];
+
+/// Ім'я платформи: останній сегмент шляху — `1cv8`, `1cv8.exe`, `1cv8c`, `1cv8c.exe`, без регістру.
+fn is_platform_name(v: &str) -> bool {
+    let last = v.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    ["1cv8", "1cv8.exe", "1cv8c", "1cv8c.exe"].contains(&last.as_str())
+}
+
+/// Слово операції запису у сховище в тексті (літерал чи ідентифікатор).
+fn has_storage_write_word(v: &str) -> bool {
+    let low = v.to_lowercase();
+    STORAGE_WRITE_WORDS
+        .iter()
+        .any(|w| low.contains(&w.to_lowercase()))
+}
+
 /// Дозволені читання оточення в модулях `unica`/`runner`: (файл відносно rust/, функція). Застарілий запис —
 /// червоне.
 const ALLOWED_ENV: &[(&str, &str)] = &[("src/unica.rs", "default_registry")];
@@ -352,6 +382,21 @@ fn scan_full(src: &str) -> (Vec<Hit>, Vec<Dyn>) {
     let mut hits = Vec::new();
     let mut dynamic = Vec::new();
     for (i, (t, line)) in toks.iter().enumerate() {
+        match t {
+            Tok::Lit(v) if is_platform_name(v) => hits.push(Hit {
+                rule: "ж",
+                line: *line,
+                detail: format!("{v:?}"),
+                in_launch_args: false,
+            }),
+            Tok::Lit(v) | Tok::Ident(v) if has_storage_write_word(v) => hits.push(Hit {
+                rule: "з",
+                line: *line,
+                detail: format!("{v:?}"),
+                in_launch_args: false,
+            }),
+            _ => {}
+        }
         if let Tok::Lit(v) = t {
             if is_runner_name(v) {
                 hits.push(Hit {
@@ -461,6 +506,10 @@ fn in_runner_module(rel: &str) -> bool {
     rel == "src/runner.rs" || rel.starts_with("src/runner/")
 }
 
+fn in_platform_module(rel: &str) -> bool {
+    rel == "src/platform.rs" || rel.starts_with("src/platform/")
+}
+
 /// Файли обсягу: rust/src/**/*.rs і rust/build.rs, відносні шляхи з `/`.
 fn scope_files(root: &Path) -> Vec<(String, PathBuf)> {
     fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, PathBuf)>) {
@@ -505,6 +554,10 @@ struct Report {
     runner_module_hits: usize,
     /// Динамічні `Command::new` у функції-будівнику модуля `runner`.
     runner_builders: usize,
+    /// Влучення правила платформи (ж) у модулі `platform` — позитивний двійник.
+    platform_module_hits: usize,
+    /// Динамічні `Command::new` у функції-будівнику модуля `platform`.
+    platform_builders: usize,
 }
 
 fn scan_crate(
@@ -518,13 +571,20 @@ fn scan_crate(
         allowed_literal.iter().map(|(f, a, _)| (*f, *a)).collect();
     let mut violations = Vec::new();
     let (mut git_module_hits, mut runner_module_hits, mut runner_builders) = (0, 0, 0);
+    let (mut platform_module_hits, mut platform_builders) = (0, 0);
     for (rel, path) in &files {
         let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{rel}: {e}"));
         let (hits, dynamic) = scan_full(&src);
-        let (in_git, in_runner) = (in_git_module(rel), in_runner_module(rel));
+        let (in_git, in_runner, in_platform) = (
+            in_git_module(rel),
+            in_runner_module(rel),
+            in_platform_module(rel),
+        );
         for h in hits {
             let runner_rule = matches!(h.rule, "д" | "е");
-            if in_git && !runner_rule {
+            if h.rule == "ж" && in_platform {
+                platform_module_hits += 1;
+            } else if in_git && !runner_rule && !matches!(h.rule, "ж" | "з") {
                 git_module_hits += 1;
             } else if in_runner && runner_rule {
                 runner_module_hits += 1;
@@ -548,6 +608,17 @@ fn scan_crate(
             continue;
         }
         for d in dynamic {
+            if in_platform {
+                if d.func == PLATFORM_BUILDER && platform_builders == 0 {
+                    platform_builders += 1;
+                } else {
+                    violations.push(format!(
+                        "{rel}:{} правило (в) Command::new({}) у модулі platform: дозволене одне, у функції {PLATFORM_BUILDER} (тут: {})",
+                        d.line, d.arg, d.func
+                    ));
+                }
+                continue;
+            }
             if in_runner {
                 if d.func == RUNNER_BUILDER && runner_builders == 0 {
                     runner_builders += 1;
@@ -586,6 +657,8 @@ fn scan_crate(
         git_module_hits,
         runner_module_hits,
         runner_builders,
+        platform_module_hits,
+        platform_builders,
     }
 }
 
@@ -665,6 +738,14 @@ fn git_is_launched_only_in_git_module() {
     assert_eq!(
         r.runner_builders, 1,
         "у модулі runner має бути рівно одна функція-будівник {RUNNER_BUILDER}"
+    );
+    assert!(
+        r.platform_module_hits > 0,
+        "у модулі platform немає жодного влучення правила платформи — сканер сліпий"
+    );
+    assert_eq!(
+        r.platform_builders, 1,
+        "у модулі platform має бути рівно одна функція-будівник {PLATFORM_BUILDER}"
     );
     assert!(
         r.violations.is_empty(),
@@ -942,6 +1023,99 @@ fn runner_module_rules() {
         assert_eq!(r.violations.len(), 1, "{name}: {:?}", r.violations);
         assert!(r.violations[0].contains("правило (в)"), "{name}");
     }
+}
+
+const PLATFORM_BUILDER_SRC: &str = "fn platform_command(p: &Path) -> Command { Command::new(p) }";
+
+/// Позитивний двійник і межі модуля `platform`: літерал платформи там рахується, будівник один, правила git діють.
+#[test]
+fn platform_module_rules() {
+    let ok = format!(r#"{PLATFORM_BUILDER_SRC} fn n() -> &'static str {{ "1cv8.exe" }}"#);
+    let r = synthetic("pm-ok", &[("src/platform.rs", &ok)]);
+    assert!(r.violations.is_empty(), "{:?}", r.violations);
+    assert_eq!((r.platform_module_hits, r.platform_builders), (1, 1));
+
+    // Контроль: git у модулі platform — червоне; другий динамічний запуск — червоне.
+    let bad = format!(r#"{PLATFORM_BUILDER_SRC} fn g() {{ Command::new("git").status(); }}"#);
+    let r = synthetic("pm-git", &[("src/platform.rs", &bad)]);
+    assert_eq!(r.violations.len(), 1, "{:?}", r.violations);
+    assert!(r.violations[0].contains("правило (а)"));
+    let r = synthetic(
+        "pm-dyn",
+        &[("src/platform.rs", "fn other(p: &Path) { Command::new(p); }")],
+    );
+    assert_eq!(r.violations.len(), 1, "{:?}", r.violations);
+    assert!(r.violations[0].contains("правило (в)"));
+}
+
+/// Контроль «запуск платформи поза модулем `platform` — червоне»: кожна форма дає влучення правила (ж).
+#[test]
+fn platform_launch_forms_are_caught_outside_the_module() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "літерал",
+            r#"fn f() { Command::new("1cv8.exe").status(); }"#,
+        ),
+        (
+            "повний шлях",
+            r#"fn f() { let p = r"C:\Program Files\1cv8\8.3.27.1644\bin\1cv8.exe"; }"#,
+        ),
+        ("клієнт", r#"fn f() { let p = "1CV8C.EXE"; }"#),
+        (
+            "const",
+            r#"const P: &str = "1cv8"; fn f() { Command::new(P).status(); }"#,
+        ),
+    ];
+    for (name, src) in cases {
+        let r = synthetic("pl-out", &[("src/other.rs", src)]);
+        assert!(
+            r.violations.iter().any(|v| v.contains("правило (ж)")),
+            "{name}: {:?}",
+            r.violations
+        );
+    }
+}
+
+/// Запобіжник «kit у сховище не пише»: жодна з операцій запису у сховище не потрапляє в Rust-код — ні в модулі
+/// `platform`, ні деінде. Контроль, що вміє впасти: той самий сканер на тексті з забороненим рядком дає відмову.
+#[test]
+fn storage_writes_are_absent_and_the_check_can_fail() {
+    for word in [
+        "ConfigurationRepositoryBindCfg",
+        "ConfigurationRepositoryUnbindCfg",
+        "/ConfigurationRepositoryCommit",
+        "ConfigurationRepositoryLock",
+        "ConfigurationRepositoryUnlockObjects",
+        "configurationrepositorybindcfg",
+    ] {
+        let src = format!(r#"{PLATFORM_BUILDER_SRC} const X: &str = "{word}";"#);
+        let r = synthetic("sw-lit", &[("src/platform.rs", &src)]);
+        assert!(
+            r.violations.iter().any(|v| v.contains("правило (з)")),
+            "{word}: {:?}",
+            r.violations
+        );
+    }
+    // Ідентифікатор теж: `fn bind_cfg` не влучає, а `BindCfg` у назві — так.
+    let r = synthetic(
+        "sw-ident",
+        &[(
+            "src/platform.rs",
+            &format!("{PLATFORM_BUILDER_SRC} fn UnbindCfg() {{}}"),
+        )],
+    );
+    assert!(r.violations.iter().any(|v| v.contains("правило (з)")));
+    // Позитивний контроль: звичайний текст без заборонених слів — без порушень.
+    let r = synthetic(
+        "sw-ok",
+        &[(
+            "src/platform.rs",
+            &format!(
+                r#"{PLATFORM_BUILDER_SRC} const X: &str = "ConfigurationRepositoryUpdateCfg";"#
+            ),
+        )],
+    );
+    assert!(r.violations.is_empty(), "{:?}", r.violations);
 }
 
 /// Контроль «правило раннера діє поза модулем runner, зокрема в модулі git»: кожна форма — червоне.

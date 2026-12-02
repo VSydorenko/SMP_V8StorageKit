@@ -13,7 +13,9 @@ Describe 'kit sync/verify — платформу для бази агента о
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
         Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/verify.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
+        # verify виконує kit.exe (#240): чорна скринька, платформа й раннер — фальшиві процеси.
+        function script:Invoke-Verify { param([string]$Repo, [string[]]$More = @()) Invoke-KitCommand -Kit $script:Kit -Command 'verify' -Repo $Repo -More $More }
         $script:Runner = Get-KitFakeRunnerPath
 
         # Версія сховища для сценарію: вивантаження — Configuration.xml розширення Alpha_SMB.
@@ -138,25 +140,26 @@ Describe 'kit sync/verify — платформу для бази агента о
 
     It 'verify: платформа раннера й release — перед дампом; прив''язка і дамп ідуть на платформу раннера' {
         $repo = New-MirroredPlatformRepo 'verify-order'
-        $null = Invoke-KitVerify -Context (Invoke-KitPreflight -RepoRoot $repo) -Ref 'storage/Alpha_SMB' -RunnerPath $script:Runner 6>$null
+        $r = Invoke-Verify -Repo $repo -More @('-Ref', 'storage/Alpha_SMB', '-RunnerPath', $script:Runner)
+        $r.ExitCode | Should -BeIn 0, 4
         Get-OpOrder | Should -Be @('runner:platforms', 'runner:agent', 'UpdateCfg', 'DumpConfigToFiles')
     }
 
     It 'verify: явний -RunnerPath доходить до раннера; платформа — раз на воркспейс' {
         $repo = New-MirroredPlatformRepo 'verify-runnerpath'
-        $text = & { $null = Invoke-KitVerify -Context (Invoke-KitPreflight -RepoRoot $repo) -Ref 'storage/Alpha_SMB' -RunnerPath $script:Runner } 6>&1 | Out-String
+        $text = (Invoke-Verify -Repo $repo -More @('-Ref', 'storage/Alpha_SMB', '-RunnerPath', $script:Runner)).Output
         (Get-Ops 'runner:platforms').Count | Should -Be 1
         (Get-Ops 'runner:agent').Count | Should -Be 1
         $text | Should -BeLike '*Платформа:  8.3.27.9999 (обрав раннер)*'
     }
 
-    # Та сама причина, що в sync-тесті «раннера немає»: Get-KitRunnerPath читає реєстр плагінів користувача.
-    It 'verify: раннера немає — зупинка до release і до дампу, у тексті пояснення' {
+    # Реєстр плагінів користувача чорною скринькою не підмінити (Mock у Rust немає), тож зупинку «раннера не вдалось
+    # запустити» перевіряє неіснуючий -RunnerPath: нічого не дійшло ні до release, ні до платформи.
+    It 'verify: раннер не запускається — зупинка до release і до дампу, код 1' {
         $repo = New-MirroredPlatformRepo 'verify-no-runner'
-        Mock -ModuleName verify Get-KitRunnerPath { throw 'Раннер не знайдено: Unica не встановлена. ПОЯСНЕННЯ-ТЕСТ' }
-        $err = $null
-        try { $null = Invoke-KitVerify -Context (Invoke-KitPreflight -RepoRoot $repo) -Ref 'storage/Alpha_SMB' 6>$null } catch { $err = $_.Exception.Message }
-        $err | Should -BeLike '*Раннер не знайдено*ПОЯСНЕННЯ-ТЕСТ*'
+        $r = Invoke-Verify -Repo $repo -More @('-Ref', 'storage/Alpha_SMB', '-RunnerPath', (Join-Path $TestDrive 'no-such-runner.cmd'))
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -BeLike '*verify: ERROR*'
         @(Get-KitFakePlatformCalls -Platform $script:Platform) | Should -BeNullOrEmpty
     }
 }
