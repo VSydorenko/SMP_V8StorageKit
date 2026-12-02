@@ -31,7 +31,7 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, install_hooks, kit_setup, profile, review_pack, runner,
+    adopt, check, cli, config, doc, install_hooks, kit_setup, profile, review_pack, runner, sdd,
     session_board, session_check, supply_marker, unica,
 };
 use std::ffi::OsString;
@@ -87,6 +87,7 @@ fn print_help(root: Option<&Path>) {
     names.push(doc::COMMAND.to_string());
     names.push(review_pack::COMMAND.to_string());
     names.push(kit_setup::COMMAND.to_string());
+    names.push(sdd::COMMAND.to_string());
     names.push(install_hooks::COMMAND.to_string());
     names.push(supply_marker::COMMAND.to_string());
     names.sort();
@@ -662,6 +663,50 @@ fn kit_setup_command(args: &[String]) -> i32 {
     }
 }
 
+/// `kit sdd <підкоманда> [<plan.md>] <задача> …` (ADR-0027 п. 3).
+fn sdd_command(args: &[String]) -> i32 {
+    const NAME: &str = sdd::COMMAND;
+    let spec = [
+        ("Commits", cli::Kind::Str),
+        ("Model", cli::Kind::Str),
+        ("Review", cli::Kind::Str),
+        ("Round", cli::Kind::Str),
+        ("Weight", cli::Kind::Str),
+        ("Note", cli::Kind::Str),
+        ("Type", cli::Kind::Str),
+        ("Source", cli::Kind::Str),
+        ("ApprovedBy", cli::Kind::Str),
+        ("Timeout", cli::Kind::Str),
+        ("Interval", cli::Kind::Str),
+    ];
+    let parsed =
+        cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| process_fail(NAME, &m, 2));
+    if parsed.help {
+        println!("{}", sdd::USAGE);
+        return 0;
+    }
+    let o = sdd::Opts {
+        commits: text_arg(&parsed, "Commits"),
+        model: text_arg(&parsed, "Model"),
+        review: text_arg(&parsed, "Review"),
+        round: text_arg(&parsed, "Round"),
+        weight: text_arg(&parsed, "Weight"),
+        note: text_arg(&parsed, "Note"),
+        kind: text_arg(&parsed, "Type"),
+        source: text_arg(&parsed, "Source"),
+        approved_by: text_arg(&parsed, "ApprovedBy"),
+    };
+    let r = sdd::run(&process_cwd(NAME), &parsed.positional, &o);
+    print_lines(&r.out);
+    for l in &r.err {
+        eprintln!("{l}");
+    }
+    match r.fail {
+        Some(f) => process_fail(NAME, &f.message, f.code),
+        None => 0,
+    }
+}
+
 /// `kit review-pack <base> [<head>] [-Out f] [-Context n] [-Exclude g]... [-Split кб] [-Branch]`.
 fn review_pack_command(args: &[String]) -> i32 {
     const NAME: &str = review_pack::COMMAND;
@@ -791,6 +836,9 @@ fn main() {
     }
     if is_command(&command, kit_setup::COMMAND) {
         exit(kit_setup_command(&tokens[1..]));
+    }
+    if is_command(&command, sdd::COMMAND) {
+        exit(sdd_command(&tokens[1..]));
     }
     if is_command(&command, review_pack::COMMAND) {
         exit(review_pack_command(&tokens[1..]));
