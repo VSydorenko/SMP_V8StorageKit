@@ -1,6 +1,6 @@
 // Страховка перед стиранням дерева набору (еталон — tools/lib/TreeBackup.psm1): незакомічені записи `git status`,
 // їхня резервна копія (з диска й з індексу), невидима для `git status` робота під набором і текст зупинки на ній.
-// Копія для `adopt`; `dump` бере PowerShell-копію, доки сам у PowerShell. Модуль без друку: попередження копії
+// Копія для `adopt` і `dump`. Модуль без друку: попередження копії
 // повертаються викликачу. git — лише через ядро `git`.
 
 use crate::git;
@@ -196,9 +196,20 @@ fn is_link(path: &Path) -> Result<Option<bool>, String> {
     }
 }
 
-/// `Get-KitInvisibleWork` (без `-WholeTreeDerived`, який бере лише `dump`): робота під набором, якої не бачить
-/// `git status --porcelain`, а стирання знищило б безслідно.
+/// `Get-KitInvisibleWork` без `-WholeTreeDerived`: робота під набором, якої не бачить `git status --porcelain`, а
+/// стирання знищило б безслідно.
 pub fn invisible_work(repo_root: &Path, repo_path: &str) -> Result<Vec<InvisibleWork>, String> {
+    invisible_work_with(repo_root, repo_path, false)
+}
+
+/// `Get-KitInvisibleWork -WholeTreeDerived:<whole_tree_derived>`: `true` лише для `truth: vendor` у `dump` — дерево,
+/// яке вивантаження відтворює повністю й яке `.gitignore` ховає цілком за задумом; вид `ignored` тоді не обчислюється
+/// зовсім (решта видів — посилання, прапорець, gitlink, вкладений репозиторій — зупиняє й там).
+pub fn invisible_work_with(
+    repo_root: &Path,
+    repo_path: &str,
+    whole_tree_derived: bool,
+) -> Result<Vec<InvisibleWork>, String> {
     let mut records = Vec::new();
     // Посилання на компоненті від кореня репозиторію (не включно) до кореня набору (включно): лише він, без git.
     let repo_full = std::path::absolute(repo_root).map_err(|e| e.to_string())?;
@@ -233,18 +244,20 @@ pub fn invisible_work(repo_root: &Path, repo_path: &str) -> Result<Vec<Invisible
             .map(str::to_string)
             .collect())
     };
-    for p in run(&[
-        "ls-files",
-        "-z",
-        "--others",
-        "--ignored",
-        "--exclude-standard",
-    ])? {
-        if !is_derived(&p) {
-            records.push(InvisibleWork {
-                kind: "ignored",
-                path: p,
-            });
+    if !whole_tree_derived {
+        for p in run(&[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+        ])? {
+            if !is_derived(&p) {
+                records.push(InvisibleWork {
+                    kind: "ignored",
+                    path: p,
+                });
+            }
         }
     }
     for e in run(&["ls-files", "-z", "-v"])? {
