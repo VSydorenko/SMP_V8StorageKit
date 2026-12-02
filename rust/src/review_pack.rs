@@ -79,19 +79,19 @@ pub struct Args {
     pub branch: bool,
 }
 
-struct Written {
-    path: PathBuf,
-    kb: f64,
-    tokens: i64,
+pub struct Written {
+    pub path: PathBuf,
+    pub kb: f64,
+    pub tokens: i64,
 }
 
-struct Packed {
-    files: Vec<Written>,
-    range: String,
-    commits: usize,
-    file_count: usize,
-    plus: u64,
-    minus: u64,
+pub struct Packed {
+    pub files: Vec<Written>,
+    pub range: String,
+    pub commits: usize,
+    pub file_count: usize,
+    pub plus: u64,
+    pub minus: u64,
     excluded: usize,
     base_merged: bool,
     upstream: String,
@@ -242,7 +242,7 @@ fn profile_list(p: &Profile, path: &str) -> Vec<String> {
     }
 }
 
-fn pack(cwd: &Path, a: &Args) -> Result<Packed, Stop> {
+pub fn pack(cwd: &Path, a: &Args) -> Result<Packed, Stop> {
     let branch = a.branch;
     let pos = &a.positional;
     if branch {
@@ -604,7 +604,7 @@ fn pack(cwd: &Path, a: &Args) -> Result<Packed, Stop> {
     })
 }
 
-fn thousands(n: i64) -> String {
+pub fn thousands(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {

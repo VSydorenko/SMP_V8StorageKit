@@ -30,6 +30,9 @@ pub mod profile;
 pub mod repo_path;
 pub mod review_pack;
 pub mod runner;
+pub mod sdd;
+pub mod sdd_ledger;
+pub mod sdd_plan;
 pub mod session_board;
 pub mod session_check;
 // Чисті функції хука старту сесії: токени, стеля, текст «Стан сховищ».
