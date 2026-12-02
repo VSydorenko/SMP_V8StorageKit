@@ -31,8 +31,6 @@
       "PowerShell(session-board:*)",
       "Bash(session-cost:*)",
       "PowerShell(session-cost:*)",
-      "Bash(kit-scan:*)",
-      "PowerShell(kit-scan:*)",
       "Bash(track status:*)",
       "PowerShell(track status:*)",
       "Bash(pr-gate start:*)",

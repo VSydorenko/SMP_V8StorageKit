@@ -7,7 +7,6 @@ review-pack
 sdd
 session-cost
 kit-setup
-kit-scan
 doc
 track
 pr-gate

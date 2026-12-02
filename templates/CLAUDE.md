@@ -84,11 +84,13 @@
 `v8storagekit:spec` → `v8storagekit:plan` → `v8storagekit:execute` (субагенти, журнал — `sdd`) →
 `v8storagekit:review` → `v8storagekit:task-finish` → `v8storagekit:close-block`. Кілька сесій
 веде `v8storagekit:architect`; дослідження — `v8storagekit:research`, уроки — ретро, крок `v8storagekit:close-block`.
+Рівень задачі — за ризиком, не за розміром: мала, середня чи велика; повний ланцюжок — лише для великої або
+ризикової. Таблиця «Рівні» — скіл `v8storagekit:execute` (ADR-0027).
 
 Проєктні значення процесу — `.agents/kit.profile.json` (комітиться; локальне перекриття —
 `.agents/kit.profile.local.json`). Режим робочої копії `workspace.mode`: `shared` — одне дерево й
 одна база агента, коміти точкові; `worktree` — лише для репозиторію без бази. Підключення процесу
-й оновлення після нової версії плагіна — `v8storagekit:onboarding` (`kit-scan`, `kit-setup`).
+й оновлення після нової версії плагіна — `v8storagekit:onboarding` (`kit-setup`).
 
 Робочі копії й тимчасові файли — лише в гітігнорованих теках проєкту, не в системному temp і не в теці сесії
 Claude Code: робоча копія задачі — `pr-gate start` (`.worktrees/`), разова — `pr-gate scratch add`; вивід,
