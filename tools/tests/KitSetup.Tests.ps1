@@ -195,7 +195,7 @@ Describe 'kit-setup — підключення проєкту' {
             $out | Should -Not -Match ([regex]::Escape($script:Obsolete.Deny)) -Because 'deny проєкту не обговорюється'
             # unica_apply в allow — не відхилення (#120)
             $out | Should -Not -Match 'unica_apply' -Because $out
-            # перетин за першим токеном: ask проєкту закриває pr-gate (обидві форми) і session-cost
+            # перетин за першим токеном: ask проєкту закриває pr-gate (обидві форми) і doc
             $pg = @(Get-ReportLine $out $script:HeldPrefix)
             $pg.Count | Should -Be 1 -Because $out
             foreach ($rule in 'Bash(pr-gate land:*)', 'PowerShell(pr-gate land:*)', 'Bash(pr-gate open:*)', 'PowerShell(pr-gate ready:*)') { $pg[0] | Should -Match ([regex]::Escape($rule)) }
