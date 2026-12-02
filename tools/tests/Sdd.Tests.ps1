@@ -147,6 +147,12 @@ Second.
         Invoke-Sdd $repo.Dir @('init', 'docs/plans/sub.md') | Out-Null
         Invoke-Sdd $repo.Dir @('dispatch', '1') | Out-Null
         Add-Commit $repo.Dir 'a.txt' | Out-Null
+        # Задача вливає власну гілку feat (два коміти): вони — коміти задачі; `--first-parent` їх загубив би.
+        Invoke-G $repo.Dir @('switch', '-q', '-c', 'feat') | Out-Null
+        Add-Commit $repo.Dir 'f1.txt' | Out-Null
+        Add-Commit $repo.Dir 'f2.txt' | Out-Null
+        Invoke-G $repo.Dir @('switch', '-q', 'task') | Out-Null
+        Invoke-G $repo.Dir @('merge', '-q', '--no-ff', '-m', 'merge feat', 'feat') | Out-Null
         # main іде вперед п'ятьма комітами; origin/main — той самий коміт, як після git fetch.
         Invoke-G $repo.Dir @('switch', '-q', 'main') | Out-Null
         foreach ($i in 1..5) { Add-Commit $repo.Dir "m$i.txt" | Out-Null }
@@ -155,15 +161,15 @@ Second.
         Invoke-G $repo.Dir @('merge', '-q', '--no-ff', '-m', 'merge origin/main', 'origin/main') | Out-Null
         $b = Add-Commit $repo.Dir 'b.txt'
         # Контроль: вікно base..HEAD справді тягне коміти main — інакше перевірка нижче нічого не доводить.
-        Invoke-G $repo.Dir @('rev-list', '--count', "$($repo.Head)..$b") | Should -Be '8'
+        Invoke-G $repo.Dir @('rev-list', '--count', "$($repo.Head)..$b") | Should -Be '11'
 
         $done = Invoke-Sdd $repo.Dir @('done', '1')
         $done.ExitCode | Should -Be 0
-        # Задача — a, коміт злиття і b; п'ять комітів main — ні (як і в пакеті рев'ю).
-        $done.Out | Should -Contain "комітів: 3, $($repo.Head.Substring(0, 8))..$($b.Substring(0, 8))"
+        # Задача — a, f1, f2, злиття feat, злиття main і b; п'ять комітів main — ні (як і в пакеті рев'ю).
+        $done.Out | Should -Contain "комітів: 6, $($repo.Head.Substring(0, 8))..$($b.Substring(0, 8))"
         (Read-Ledger $repo) | Should -Match "(?m)^Task 1: complete \(commits $($repo.Head)\.\.$b; review controller\)$"
         $status = Invoke-Sdd $repo.Dir @('status')
-        ($status.Out -join "`n") | Should -Match "$($repo.Head.Substring(0, 7))\.\.$($b.Substring(0, 7)) \(3\)"
+        ($status.Out -join "`n") | Should -Match "$($repo.Head.Substring(0, 7))\.\.$($b.Substring(0, 7)) \(6\)"
     }
 
     It 'журнал іншого плану в робочій теці — відмова, файл не перезаписано (init, status, dispatch)' {
