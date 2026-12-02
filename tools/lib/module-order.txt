@@ -54,7 +54,6 @@ KitProfile
 KitVersion
 KitWait
 Markdown
-PathRefs
 KitDoc
 GhRun
 KitGit

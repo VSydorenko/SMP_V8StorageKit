@@ -26,6 +26,17 @@
 - Кожна зміна, яку мають побачити споживачі (`skills/`, `agents/`, `hooks/`, `tools/`, `bin/`,
   `.claude-plugin/`), піднімає версію в `plugin.json` і додає запис сюди.
 
+## 2.0.20 — 2026-12-02
+
+### Що змінилось
+
+- `doc` лишає читання документа за розділом і `doc find`; підкоманди `anchors`, `refs`, `history`, `debt`, `lint` і поля профілю `docs.skills`, `docs.anchors.*`, `docs.history.*`, `docs.lint.*` прибрано (ADR-0027 п. 2, #205). Посилання й мітки шукати `git grep`.
+
+### Чекліст оновлення проєкту
+
+- [ ] Прибрати з `CLAUDE.md`, `AGENTS.md`, скілів і документів проєкту виклики `doc anchors|refs|history|debt|lint` — замінити на `git grep`.
+- [ ] Прибрати з `.agents/kit.profile.json` невживані поля `docs.skills`, `docs.anchors`, `docs.history`, `docs.lint` (за згодою людини).
+
 ## 2.0.19 — 2026-12-02
 
 ### Що змінилось

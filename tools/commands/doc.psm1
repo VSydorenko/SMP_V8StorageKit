@@ -9,19 +9,13 @@ Import-Module "$PSScriptRoot/../lib/KitDoc.psm1"
 
 # Ключ хеш-таблиці профілю для KitDoc -> шлях поля в .agents/kit.profile.json.
 $script:DocProfileFields = [ordered]@{
-    Specs = 'docs.specs'; Plans = 'docs.plans'; Docs = 'docs.docs'; Skills = 'docs.skills'
-    AnchorsInclude = 'docs.anchors.include'; AnchorsExclude = 'docs.anchors.exclude'
-    AnchorsRoots = 'docs.anchors.roots'; AnchorsExternal = 'docs.anchors.external'
-    HistoryIgnore = 'docs.history.ignore'
-    LintInclude = 'docs.lint.include'; LintExclude = 'docs.lint.exclude'
-    LintDuplicateBlock = 'docs.lint.duplicateBlock'; LintSkillMaxLines = 'docs.lint.skillMaxLines'
-    LintReferenceMaxLines = 'docs.lint.referenceMaxLines'; LintContentsHeadLines = 'docs.lint.contentsHeadLines'
+    Specs = 'docs.specs'; Plans = 'docs.plans'; Docs = 'docs.docs'
 }
 
 function Invoke-KitDoc {
     <#
     .SYNOPSIS
-        doc: зміст, розділ, пошук, якорі, lint, refs, debt, history. Форми — `doc -Help`.
+        doc: зміст, розділ, пошук. Форми — `doc -Help`.
     #>
     [CmdletBinding()]
     param(
@@ -31,8 +25,6 @@ function Invoke-KitDoc {
     $a = ConvertFrom-KitArguments -Arguments $Arguments -Spec @{
         Level = 'string'; Depth = 'string'   # Depth — старе ім'я -Level, приховане
         In = 'string'; CaseSensitive = 'switch'; Max = 'string'
-        Dead = 'switch'; Code = 'switch'; Docs = 'switch'
-        Ignore = 'string'; Only = 'string'; Path = 'list'; List = 'switch'
     }
     if ($a.Help) {
         # `doc find -Help` / `doc -Help find`: довідка за підкомандою; без відомої теми — повний usage.
@@ -49,7 +41,6 @@ function Invoke-KitDoc {
     $opts = @{}
     foreach ($k in $a.Named.Keys) { $opts[$k] = $a.Named[$k] }
     if ($opts.ContainsKey('Depth') -and -not $opts.ContainsKey('Level')) { $opts['Level'] = $opts['Depth'] }
-    if ($opts.ContainsKey('Path')) { $opts['Path'] = [string[]]$opts['Path'].ToArray() }
 
     $res = Invoke-DocCommand -Positional $a.Positional -Options $opts -RepoRoot $p.Root -Profile $profile -WorkDir (Get-Location).Path
     foreach ($line in $res.Lines) { Write-KitLine $line }
