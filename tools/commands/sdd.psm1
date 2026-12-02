@@ -43,7 +43,8 @@ sdd <підкоманда> [<plan.md>] <задача> …
 ("Window (task N): open …"); review і done записують HEAD ("… close …"; якщо після вікна вже відкрито
 інше вікно будь-якої задачі, воно закінчується там і явно не закривається). Коміти задачі —
 об'єднання її вікон; коміти між ними (мердж бази, інша задача) задачі не належать. Журнали без
-вікон рахують BASE..HEAD, як раніше.
+вікон рахують BASE..HEAD, як раніше. Коміти origin/<pr.base>, влиті в гілку й посеред вікна, задачі
+теж не належать — як у пакеті рев'ю.
 
 План і журнал:
   sdd init <plan.md>   робоча тека .agents/sdd/<план>/ у ГОЛОВНОМУ checkout + журнал; план, чий
@@ -112,6 +113,25 @@ function Invoke-SddTryGit {
     $r = Invoke-KitGit -Root $Root -Arguments $GitArgs -AllowFail
     if ($r.ExitCode -ne 0) { return $null }
     $r.Out.Trim()
+}
+
+function Get-SddNotMain {
+    <# Коміти задачі не включають основну гілку, влиту в гілку задачі (#188): аргументи `--not <T>`, де T — merge-base
+       `<To>` з origin/<pr.base>. Те саме правило, що в пакеті рев'ю (Write-KitReviewPack): обсяг задачі в журналі
+       не розходиться з пакетом. `--first-parent` не підходить: він губить коміти гілки, влитої самою задачею. Голова
+       вже в основній гілці (злита робота) чи origin/<pr.base> немає — без виключення, як у пакеті. #>
+    param([string]$Root, [string]$To)
+    $base = [string](Get-KitProfileValue (Get-KitProfile -RepoRoot $Root) 'pr.base' -Default 'main')
+    $t = Invoke-SddTryGit $Root @('merge-base', $To, "origin/$base")
+    $head = Invoke-SddTryGit $Root @('rev-parse', '--verify', '--quiet', "$To^{commit}")
+    if (-not $t -or $t -eq $head) { return @() }
+    @('--not', $t)
+}
+
+function Get-SddCount {
+    <# Число комітів задачі у вікні From..To (без влитої основної гілки); $null, коли git відмовив. #>
+    param([string]$Root, [string]$From, [string]$To)
+    Invoke-SddTryGit $Root (@('rev-list', '--count', "$From..$To") + (Get-SddNotMain $Root $To))
 }
 
 function Get-SddHead {
@@ -444,7 +464,7 @@ function Get-SddRanges {
 function Format-SddRangeText {
     param($Ranges, [string]$Root)
     (@($Ranges | ForEach-Object {
-                $cnt = Invoke-SddTryGit $Root @('rev-list', '--count', "$($_.From)..$($_.To)")
+                $cnt = Get-SddCount $Root $_.From $_.To
                 "$(Get-SddShort $_.From)..$(Get-SddShort $_.To) ($(if ($null -ne $cnt) { $cnt } else { 'немає в git' }))"
             })) -join ', '
 }
@@ -559,7 +579,7 @@ function Invoke-SddWatch {
     $found = $script:WatchProbe.Found
     $from = if ($w) { $w.Sha } else { $r.Base }
     $log = if ($from) {
-        $commits = Invoke-SddTryGit $C.Checkout @('log', '--oneline', "$from..HEAD")
+        $commits = Invoke-SddTryGit $C.Checkout (@('log', '--oneline', "$from..HEAD") + (Get-SddNotMain $C.Checkout 'HEAD'))
         "git log --oneline $(Get-SddShort $from)..HEAD:`n$(if ($commits) { $commits } else { '(немає комітів)' })"
     } else { 'у журналі немає BASE: коміти не перелічено' }
     if ($res.Code -eq 0) {
@@ -709,7 +729,7 @@ function Invoke-SddDone {
     }
     $null = Close-SddWindow $C $l $N 'done'
     $count = 0
-    foreach ($x in $ranges) { $count += [int](Invoke-KitGit -Root $C.Checkout -Arguments @('rev-list', '--count', "$($x.From)..$($x.To)")).Out.Trim() }
+    foreach ($x in $ranges) { $count += [int](Invoke-KitGit -Root $C.Checkout -Arguments (@('rev-list', '--count', "$($x.From)..$($x.To)") + (Get-SddNotMain $C.Checkout $x.To))).Out.Trim() }
     # Без -Review: була рецензія — clean; не було — дифф читав контролер.
     $reviewOpt = Get-SddOpt $Opts 'Review'
     $reviewed = if ($reviewOpt) { $reviewOpt } elseif ($r.Reviewed) { 'clean' } else { 'controller' }
@@ -739,7 +759,7 @@ function Format-SddCommitsCell {
     if (-not $Ranges) { return '' }
     (@($Ranges -split ',' | ForEach-Object {
                 $ab = $_ -split '\.\.'
-                $cnt = Invoke-SddTryGit $Root @('rev-list', '--count', "$($ab[0])..$($ab[1])")
+                $cnt = Get-SddCount $Root $ab[0] $ab[1]
                 "$($ab[0].Substring(0, 7))..$($ab[1].Substring(0, 7)) ($(if ($null -ne $cnt) { $cnt } else { 'немає в git' }))"
             })) -join ', '
 }
