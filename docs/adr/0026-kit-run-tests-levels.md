@@ -1,8 +1,8 @@
 # ADR-0026: `kit run-tests` — рівні тестів профілю і цільовий прогін за зміною
 
-Status: accepted 2026-11-28
+Status: superseded by ADR-0027 (2026-12-02) — рівнів `kit run-tests` не робимо; до того — accepted 2026-11-28
 Decided by: architect
-Spec: docs/specs/2026-11-28-rust-phase4-process-design.md §5.8
+Source: спека фази 4 переносу на Rust (#173) §5.8 (закрита за ADR-0027, текст — в історії git)
 Supplements: ADR-0020 (простір імен `v8storagekit.tests`)
 
 ## Context
