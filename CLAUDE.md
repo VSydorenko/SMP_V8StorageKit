@@ -78,7 +78,7 @@
 `tools/tests/lib/TestChanges.psm1`. Паралельний раннер (`-Full`) ділить набір між воркерами за
 формулою `Max(2, Min(8, ProcessorCount - 4))`; тривалість дає сам прогін, а модель часу й умови валідного
 виміру — `docs/research/2026-11-27-test-suite-measurement.md`. Форма з `-Full` дозволом
-без запиту не охоплена. `-Full -ExcludeTag Integration` проганяє сесія-архітектор сам, без запиту власника, —
+без запиту не охоплена, але окремого підтвердження власника не потребує: `-Full -ExcludeTag Integration` проганяє сесія-архітектор сам —
 один раз наприкінці серії PR (рішення власника 2026-12-03); сесія-виконавець серії його не запускає.
 
 **Повний прогін без `-ExcludeTag`** реально запускає `1cv8.exe`, створює файлову
@@ -162,10 +162,13 @@ Windows Defender видаляв під час запуску як ML-детек�
   `PATH` працює з `bin/kit.exe` того самого checkout і, оновлюючи його, не може замінити зайнятий файл:
   `merge --ff-only` падає на `bin/kit.exe`, решта файлів уже нові, `HEAD` старий, повтор відмовляє через
   «local changes» (вимір 2026-11-22). Так само може застрягти й `pull --ff-only`: файл на мить тримає хук
-  `PreToolUse` будь-якої сесії машини (#236). Відновлює сесія-архітектор сам (рішення власника 2026-12-03) — лише
-  коли розбіжність з `origin/main` тільки в `bin/kit.exe`: `mv bin/kit.exe bin/kit.old`, `git reset --soft origin/main`,
-  `git reset`, `git show origin/main:bin/kit.exe > bin/kit.exe`, звірити sha256 з `origin/main`, видалити
-  `bin/kit.old`. Будь-яка інша розбіжність — зупинка й власник; `checkout --`, `restore`, `stash` — ні.
+  `PreToolUse` будь-якої сесії машини (#236). Відновлює сесія-архітектор сам (рішення власника 2026-12-03), у bash
+  (не PowerShell: його `>` псує байти бінарника). Умови: після `git fetch` команда `git merge-base --is-ancestor HEAD
+  origin/main` успішна, `git diff --name-only origin/main` дає лише `bin/kit.exe`, `git diff --cached --name-only`
+  порожній. Кроки: `mv bin/kit.exe bin/kit.old`, `git reset --soft origin/main`, `git reset`,
+  `git show origin/main:bin/kit.exe > bin/kit.exe`; `sha256sum bin/kit.exe` дорівнює
+  `git show origin/main:bin/kit.exe | sha256sum`; `bin/kit.old` видалити, коли його звільнить процес.
+  Умова не виконана — зупинка й власник; `checkout --`, `restore`, `stash` — ні.
   Сесія-виконавець на застряглому pull зупиняється й пише архітектору сирий `git status`.
 - **Defender.** Детекція `!ml` залежить від байтів конкретної збірки, не від профілю, і приходить не
   одразу: позначений бінарник спершу пройшов повний прогін і був видалений лише через кілька годин.
