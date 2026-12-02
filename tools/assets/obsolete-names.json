@@ -24,6 +24,10 @@
     "track spec": "gh issue create напряму (скіл v8storagekit:track)",
     "track milestone": "gh api repos/{owner}/{repo}/milestones напряму (скіл v8storagekit:track)",
     "session-cost": "прибрано без заміни",
+    "sdd watch": "sdd review <N> після завершення виконавця (чекати звіт — Agent у передньому плані)",
+    "sdd resume": "повторний sdd dispatch <N> (BASE лишається)",
+    "sdd handoff": "sdd status; стан живе в журналі",
+    "sdd log": "прибрано; стан пише сама команда кроку",
     "kit build": "unica.run: download з бази агента (.cfe/.cf; make — лише .epf/.erf чи без бази агента)"
   },
   "unicaTools": [
