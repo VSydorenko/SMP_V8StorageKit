@@ -11,9 +11,12 @@ pub mod check;
 // Розбір сирих аргументів команди — та сама форма, що `ConvertFrom-KitArguments` (tools/lib/KitCli.psm1).
 pub mod cli;
 pub mod config;
+// `kit doc` і `kit review-pack`: команди процесу (ADR-0027 п. 3).
+pub mod doc;
 pub mod gh;
 pub mod git;
 pub mod hooks;
+pub mod markdown;
 // `kit install-hooks`: хуки захисту storage/* у репозиторій-споживач.
 pub mod install_hooks;
 // Безпечний шлях роботи й єдине місце рекурсивного видалення тек (ADR-0023 п. 1).
@@ -21,6 +24,7 @@ pub mod path_safety;
 pub mod proc;
 pub mod profile;
 pub mod repo_path;
+pub mod review_pack;
 pub mod runner;
 pub mod session_board;
 pub mod session_check;

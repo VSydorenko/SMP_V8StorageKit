@@ -20,6 +20,8 @@ pub struct ProfileError {
 /// Злитий профіль checkout-а.
 #[derive(Debug)]
 pub struct Profile {
+    /// Корінь поточного checkout-а (worktree), у якому працює агент.
+    pub root: PathBuf,
     data: Value,
 }
 
@@ -50,11 +52,59 @@ impl Profile {
         }
         // Спершу шари, потім простір імен v8storagekit (ADR-0020).
         Ok(Profile {
+            root,
             data: apply_namespace(data),
         })
     }
 }
 
+/// Корінь ГОЛОВНОГО checkout — батько `git rev-parse --path-format=absolute --git-common-dir`
+/// (`Get-KitMainRoot`); не git — код 3.
+pub fn main_root(cwd: &Path) -> Result<PathBuf, ProfileError> {
+    let not_git = || ProfileError {
+        code: 3,
+        message: format!("не git-репозиторій: {}", cwd.display()),
+    };
+    if !cwd.exists() {
+        return Err(not_git());
+    }
+    let out = git::run(
+        cwd,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        None,
+        true,
+    )
+    .map_err(|_| not_git())?;
+    if out.code != 0 {
+        return Err(not_git());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.lines().next().unwrap_or("").trim();
+    let common = PathBuf::from(first.replace('/', "\\"));
+    match common.parent() {
+        Some(p) if !first.is_empty() => Ok(p.to_path_buf()),
+        _ => Err(not_git()),
+    }
+}
+
+/// Тека `.agents/out` ГОЛОВНОГО checkout (`Get-KitAgentsDir -Name out`): `create` створює її й кладе `.gitignore` з `*`.
+pub fn agents_out_dir(cwd: &Path, create: bool) -> Result<PathBuf, ProfileError> {
+    let dir = main_root(cwd)?.join(".agents").join("out");
+    if create {
+        std::fs::create_dir_all(&dir).map_err(|e| ProfileError {
+            code: 1,
+            message: format!("не створено {}: {e}", dir.display()),
+        })?;
+        let ignore = dir.join(".gitignore");
+        if !ignore.exists() {
+            std::fs::write(&ignore, "*\n").map_err(|e| ProfileError {
+                code: 1,
+                message: format!("не записано {}: {e}", ignore.display()),
+            })?;
+        }
+    }
+    Ok(dir)
+}
 /// Простір імен `v8storagekit` (ADR-0020): у репозиторії, де профіль ділять v8storagekit і agent-kit, наявна
 /// секція першого рівня `v8storagekit.<секція>` заміняє верхню `<секцію>` ЦІЛКОМ, без злиття (інакше
 /// `v8storagekit.tests` без `levels` пропустив би рівні тестів іншої зони). `v8storagekit.version` — не
@@ -291,7 +341,10 @@ mod tests {
             lower_keys(serde_json::json!({ "PR": { "Base": "main", "x": 1 }, "list": [1, 2] }));
         let high = lower_keys(serde_json::json!({ "pr": { "base": "develop" }, "list": [3] }));
         let merged = merge(low, high);
-        let profile = Profile { data: merged };
+        let profile = Profile {
+            root: PathBuf::new(),
+            data: merged,
+        };
         assert_eq!(
             profile.value("pr.base"),
             Some(&Value::String("develop".into()))
@@ -310,6 +363,7 @@ mod tests {
             "V8StorageKit": { "tests": { "default": "yaxunit" }, "version": "1.6.14" }
         }));
         let p = Profile {
+            root: PathBuf::new(),
             data: apply_namespace(data),
         };
         assert_eq!(
@@ -329,6 +383,7 @@ mod tests {
         );
         // Контроль: без простору імен — верхні секції як були.
         let plain = Profile {
+            root: PathBuf::new(),
             data: apply_namespace(lower_keys(
                 serde_json::json!({ "tests": { "levels": { "a": {} } } }),
             )),

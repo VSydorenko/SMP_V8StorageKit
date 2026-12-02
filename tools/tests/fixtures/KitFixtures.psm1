@@ -411,6 +411,48 @@ function Invoke-KitCommand {
     [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
 }
 
+function Invoke-KitExeProcess {
+    <#
+    .SYNOPSIS
+        Команда процесу, перенесена в kit.exe, чорною скринькою: бінарник копії Copy-KitTools, робоча тека
+        -WorkDir, stdout і stderr окремо, фальшивий pwsh.exe першим у PATH.
+    .DESCRIPTION
+        Команди процесу беруть корінь із поточної теки, тож тест виставляє її сам, а не -RepoRoot. Маркер
+        фальшивого pwsh — доказ, що команда виконана без PowerShell: запуск pwsh валить виклик, а не лишає
+        тест зеленим на PowerShell-версії.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Kit,
+        [Parameter(Mandatory)][string]$WorkDir,
+        [Parameter(Mandatory)][string]$Command,
+        [string[]]$Arguments = @()
+    )
+    $exe = Get-KitExe -Kit $Kit
+    $fake = Get-KitFakePwsh -Kit $Kit
+    Remove-Item -LiteralPath $fake.Marker -Force -ErrorAction SilentlyContinue
+    $errFile = Join-Path $WorkDir ".kit-stderr-$([guid]::NewGuid().ToString('N')).txt"
+    $savedPath = $env:PATH; $savedMarker = $env:FAKE_PWSH_MARKER
+    Push-Location $WorkDir
+    try {
+        $env:PATH = "$($fake.Bin)$([IO.Path]::PathSeparator)$env:PATH"
+        $env:FAKE_PWSH_MARKER = $fake.Marker
+        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+        $out = & $exe $Command @Arguments 2>$errFile
+        $code = $LASTEXITCODE
+    } finally {
+        Pop-Location
+        $env:PATH = $savedPath
+        if ($null -eq $savedMarker) { Remove-Item Env:FAKE_PWSH_MARKER -ErrorAction SilentlyContinue } else { $env:FAKE_PWSH_MARKER = $savedMarker }
+    }
+    $err = @(Get-Content -LiteralPath $errFile -Encoding UTF8 -ErrorAction SilentlyContinue)
+    Remove-Item -LiteralPath $errFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $fake.Marker) {
+        throw "kit.exe $Command запустив pwsh (маркер $($fake.Marker)): $(Get-Content -LiteralPath $fake.Marker -Raw)"
+    }
+    [pscustomobject]@{ ExitCode = $code; Out = @($out | ForEach-Object { [string]$_ }); Err = $err }
+}
+
 function Get-KitExe {
     <#
     .SYNOPSIS
@@ -701,4 +743,4 @@ function Get-KitBashPath {
     throw "Git Bash не знайдено (git: $git) — тести обгорток bin/ потребують Git for Windows."
 }
 
-Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
+Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Invoke-KitExeProcess, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
