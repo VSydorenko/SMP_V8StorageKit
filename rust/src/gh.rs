@@ -1,4 +1,4 @@
-// Межа виклику `gh` (tools/lib/GhRun.psm1, `Invoke-KitGh`): програма — з PATH (PATHEXT, як шукає
+// Межа виклику `gh` (колишній tools/lib/GhRun.psm1, `Invoke-KitGh`): програма — з PATH (PATHEXT, як шукає
 // оболонка), оточення успадковане, `GH_PROMPT_DISABLED=1` (gh не питає людину), stdin закритий,
 // stdout і stderr читаються потоками ДО очікування завершення. Стеля часу вбиває все дерево процесів gh
 // (gh породжує git, браузер, pager).

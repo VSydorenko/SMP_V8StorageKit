@@ -25,6 +25,7 @@ pub mod ojson;
 pub mod install_hooks;
 // Безпечний шлях роботи й єдине місце рекурсивного видалення тек (ADR-0023 п. 1).
 pub mod path_safety;
+pub mod pr_gate;
 pub mod proc;
 pub mod profile;
 pub mod repo_path;
