@@ -4,8 +4,7 @@ Describe 'kit install-hooks — хуки захисту storage/* (settings.json
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         function script:Invoke-InstallHooks { param([string]$Repo, [string[]]$More = @())
-            $out = & pwsh -NoProfile -File $script:Kit install-hooks -RepoRoot $Repo @More 2>&1 | Out-String
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out } }
+            Invoke-KitCommand -Kit $script:Kit -Command 'install-hooks' -Repo $Repo -More $More }
     }
     It 'прев''ю перелічує, що буде покладено, і нічого не кладе' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'preview')
@@ -44,12 +43,12 @@ Describe 'kit install-hooks — хуки захисту storage/* (settings.json
         (Get-FileHash -LiteralPath (Join-Path $repo '.claude/settings.json') -Algorithm SHA256).Hash | Should -Be $hash
         # Доказ, що команда справді відпрацювала, не лише що файл, який
         # тест сам поклав рядком вище, лишився недоторканим — без цього асерту тест зелений і на
-        # вилученому tools/commands/install-hooks.psm1 (диспетчер друкує «Невідома команда» й
+        # вилученій команді install-hooks (kit.exe друкує «невідома команда» й
         # виходить кодом 1, settings.json теж лишається незмінним). Git-хуки кладуться навіть тоді,
         # коли settings.json не чіпають — це і є незалежний доказ роботи команди.
         Join-Path $repo '.githooks/pre-commit' | Should -Exist
         # warn (старий hooks.SessionStart у наявному settings.json) —
-        # це не зупинка (install-hooks.psm1: ExitCode рахує лише error, прецедент kit check: лише error зупиняє),
+        # це не зупинка (rust/src/install_hooks.rs: код рахує лише error, прецедент kit check: лише error зупиняє),
         # тож код виходу 0, а сам warn і далі видно людині текстом. Обидва факти — під тестом, щоб
         # наступна зміна формули впала тут, а не лишилась непоміченою.
         $r.ExitCode | Should -Be 0 -Because $r.Output

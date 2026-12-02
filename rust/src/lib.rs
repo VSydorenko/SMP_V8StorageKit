@@ -17,6 +17,8 @@ pub mod gh;
 pub mod git;
 pub mod hooks;
 pub mod markdown;
+// `kit install-hooks`: хуки захисту storage/* у репозиторій-споживач.
+pub mod install_hooks;
 // Безпечний шлях роботи й єдине місце рекурсивного видалення тек (ADR-0023 п. 1).
 pub mod path_safety;
 pub mod proc;
@@ -30,6 +32,8 @@ pub mod session_check;
 pub mod session_hook;
 pub mod storage_branch;
 pub mod supply;
+// `kit supply-marker`: позначка поставки вендора після повного pull Уніки.
+pub mod supply_marker;
 pub mod tree_backup;
 pub mod tree_compare;
 pub mod unica;

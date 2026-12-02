@@ -10,7 +10,8 @@
 // крок. Помилка — перший рядок stderr `<команда>: ERROR …`.
 //
 // Перенесені команди: `session-board` (ADR-0014), `check` (аудит репозиторію без PowerShell),
-// `session-check` (сигнал сховищ без PowerShell), `adopt` (заміна піддерева джерела дзеркалом сховища, ADR-0027 п. 3).
+// `session-check` (сигнал сховищ без PowerShell), `adopt` (заміна піддерева джерела дзеркалом сховища, ADR-0027 п. 3),
+// `install-hooks` (хуки захисту storage/*), `supply-marker` (позначка поставки вендора).
 // Модулів `.psm1` вони не мають. Хук старту сесії
 // кличе `session-check` дочірнім `kit.exe` (current_exe), не диспетчер.
 //
@@ -30,8 +31,8 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, profile, review_pack, runner, session_board, session_check,
-    unica,
+    adopt, check, cli, config, doc, install_hooks, profile, review_pack, runner, session_board,
+    session_check, supply_marker, unica,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -85,6 +86,8 @@ fn print_help(root: Option<&Path>) {
     names.push(adopt::COMMAND.to_string());
     names.push(doc::COMMAND.to_string());
     names.push(review_pack::COMMAND.to_string());
+    names.push(install_hooks::COMMAND.to_string());
+    names.push(supply_marker::COMMAND.to_string());
     names.sort();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
@@ -420,47 +423,99 @@ fn session_check_command(args: &[String]) -> i32 {
 /// Коди: 0 — прийнято чи нічого приймати; 1 — зупинка (`adopt: ERROR …`); 2 — помилка виклику.
 fn adopt_command(args: &[String]) -> i32 {
     const NAME: &str = adopt::COMMAND;
-    let spec = [
-        ("RepoRoot", cli::Kind::Str),
-        ("Workspace", cli::Kind::Str),
-        ("Source", cli::Kind::Str),
-        ("Ref", cli::Kind::Str),
-        ("Apply", cli::Kind::Switch),
-    ];
-    let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(NAME, &m, 2));
-    if parsed.help {
-        println!(
-            "usage: kit adopt [-Apply] [-Ref <значення>] [-RepoRoot <значення>] [-Source <значення>] [-Workspace <значення>]"
-        );
+    let Some((parsed, ctx)) = storage_command(NAME, args, &["Workspace", "Source", "Ref"]) else {
         return 0;
+    };
+    let opts = adopt::Options {
+        workspace: str_arg(&parsed, "Workspace"),
+        source: str_arg(&parsed, "Source"),
+        reference: str_arg(&parsed, "Ref"),
+        apply: switch_arg(&parsed, "Apply"),
+    };
+    adopt::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
+/// `kit install-hooks [-RepoRoot p] [-Apply]`: префлайт `Mode::Strict` → `install_hooks::run`. `-Workspace`/`-Source`
+/// не приймаються свідомо: git-хуки ставляться на весь репозиторій (помилка виклику, код 2).
+/// Коди: 0 — покладено чи прев'ю; 1 — зупинка чи error аудиту; 2 — помилка виклику; 3 — аудит не вдався.
+fn install_hooks_command(args: &[String]) -> i32 {
+    const NAME: &str = install_hooks::COMMAND;
+    let Some((parsed, ctx)) = storage_command(NAME, args, &[]) else {
+        return 0;
+    };
+    install_hooks::run(&ctx, switch_arg(&parsed, "Apply")).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
+/// `kit supply-marker [-RepoRoot p] [-Workspace w] [-Source s] [-Apply]`: префлайт `Mode::Strict` →
+/// `supply_marker::run`. Коди: 0 — записано, актуальна чи прев'ю; 1 — зупинка; 2 — помилка виклику.
+fn supply_marker_command(args: &[String]) -> i32 {
+    const NAME: &str = supply_marker::COMMAND;
+    let Some((parsed, ctx)) = storage_command(NAME, args, &["Workspace", "Source"]) else {
+        return 0;
+    };
+    let opts = supply_marker::Options {
+        workspace: str_arg(&parsed, "Workspace"),
+        source: str_arg(&parsed, "Source"),
+        apply: switch_arg(&parsed, "Apply"),
+    };
+    supply_marker::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
+/// Спільний вхід команди сховища (форма диспетчера `kit.ps1`): розбір `-RepoRoot`, рядкових параметрів `names` і
+/// `-Apply`; `-Help` — usage і `None` (код 0); позиційний токен — код 2; префлайт `Mode::Strict` — зупинка з кодом 1.
+fn storage_command(
+    name: &str,
+    args: &[String],
+    names: &[&'static str],
+) -> Option<(cli::Parsed, config::Context)> {
+    let mut spec: Vec<(&str, cli::Kind)> = vec![("RepoRoot", cli::Kind::Str)];
+    spec.extend(names.iter().map(|n| (*n, cli::Kind::Str)));
+    spec.push(("Apply", cli::Kind::Switch));
+    let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(name, &m, 2));
+    if parsed.help {
+        let mut all: Vec<&str> = spec.iter().map(|(n, _)| *n).collect();
+        all.sort_unstable();
+        let usage: Vec<String> = all
+            .iter()
+            .map(|n| {
+                if *n == "Apply" {
+                    "[-Apply]".to_string()
+                } else {
+                    format!("[-{n} <значення>]")
+                }
+            })
+            .collect();
+        println!("usage: kit {name} {}", usage.join(" "));
+        return None;
     }
     if let Some(first) = parsed.positional.first() {
         fail(
-            NAME,
+            name,
             &format!(
                 "позиційний токен '{first}': команди сховища приймають лише -Ім'я значення і -Прапорець (pwsh -File розщеплює -Ім'я:значення на два токени — пиши -Ім'я значення)"
             ),
             2,
         );
     }
-    let text = |n: &str| match parsed.named.get(n) {
-        Some(cli::Value::Str(s)) => Some(s.clone()),
-        _ => None,
-    };
-    let repo_root = match text("RepoRoot") {
+    let repo_root = match str_arg(&parsed, "RepoRoot") {
         Some(r) => PathBuf::from(r),
         None => std::env::current_dir()
-            .unwrap_or_else(|e| fail(NAME, &format!("поточна тека не визначена: {e}"), 1)),
+            .unwrap_or_else(|e| fail(name, &format!("поточна тека не визначена: {e}"), 1)),
     };
     let ctx = config::preflight(&repo_root, config::Mode::Strict)
-        .unwrap_or_else(|stop| fail(NAME, &stop.message, 1));
-    let opts = adopt::Options {
-        workspace: text("Workspace"),
-        source: text("Source"),
-        reference: text("Ref"),
-        apply: matches!(parsed.named.get("Apply"), Some(cli::Value::Switch(true))),
-    };
-    adopt::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+        .unwrap_or_else(|stop| fail(name, &stop.message, 1));
+    Some((parsed, ctx))
+}
+
+fn str_arg(parsed: &cli::Parsed, name: &str) -> Option<String> {
+    match parsed.named.get(name) {
+        Some(cli::Value::Str(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn switch_arg(parsed: &cli::Parsed, name: &str) -> bool {
+    matches!(parsed.named.get(name), Some(cli::Value::Switch(true)))
 }
 
 /// Помилка команди процесу в контракті `Write-KitError`: перший рядок `<команда>: ERROR <причина>`; для коду 2 — вказівка
@@ -678,6 +733,12 @@ fn main() {
     }
     if is_command(&command, SESSION_CHECK_COMMAND) {
         exit(session_check_command(&tokens[1..]));
+    }
+    if is_command(&command, install_hooks::COMMAND) {
+        exit(install_hooks_command(&tokens[1..]));
+    }
+    if is_command(&command, supply_marker::COMMAND) {
+        exit(supply_marker_command(&tokens[1..]));
     }
     if is_command(&command, adopt::COMMAND) {
         exit(adopt_command(&tokens[1..]));

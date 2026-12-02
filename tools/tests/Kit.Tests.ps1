@@ -181,10 +181,12 @@ Export-ModuleMember -Function Invoke-KitProbe
 
     It 'параметр, якого команда не приймає, — помилка виклику з поясненням, код 2' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'unsupported-param')
-        $r = Invoke-Kit @('install-hooks', '-RepoRoot', $repo, '-Source', 'Alpha_SMB')
+        # probe не оголошує -Nope: специфікацію розбору диспетчер бере із сигнатури функції команди.
+        $r = Invoke-Kit @('probe', '-RepoRoot', $repo, '-Nope', 'x')
         $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike '*install-hooks*'
-        $r.Output | Should -BeLike '*-Source*'
+        $r.Output | Should -BeLike '*probe*'
+        $r.Output | Should -BeLike '*-Nope*'
+        $r.Output | Should -Not -BeLikeExactly '*PROBE*'
     }
 }
 
