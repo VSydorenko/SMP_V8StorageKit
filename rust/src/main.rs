@@ -31,8 +31,8 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, install_hooks, profile, review_pack, runner, session_board,
-    session_check, supply_marker, unica,
+    adopt, check, cli, config, doc, install_hooks, kit_setup, profile, review_pack, runner,
+    session_board, session_check, supply_marker, unica,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -86,6 +86,7 @@ fn print_help(root: Option<&Path>) {
     names.push(adopt::COMMAND.to_string());
     names.push(doc::COMMAND.to_string());
     names.push(review_pack::COMMAND.to_string());
+    names.push(kit_setup::COMMAND.to_string());
     names.push(install_hooks::COMMAND.to_string());
     names.push(supply_marker::COMMAND.to_string());
     names.sort();
@@ -619,6 +620,48 @@ fn doc_command(args: &[String]) -> i32 {
     o.code
 }
 
+/// `kit kit-setup [-DryRun] [-Json] [-No…] | -SetVersion [-DryRun]`.
+fn kit_setup_command(args: &[String]) -> i32 {
+    const NAME: &str = kit_setup::COMMAND;
+    let spec = [
+        ("DryRun", cli::Kind::Switch),
+        ("Json", cli::Kind::Switch),
+        ("NoPermissions", cli::Kind::Switch),
+        ("NoGitignore", cli::Kind::Switch),
+        ("NoProfile", cli::Kind::Switch),
+        ("NoWorktreeInclude", cli::Kind::Switch),
+        ("SetVersion", cli::Kind::Switch),
+    ];
+    let parsed =
+        cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| process_fail(NAME, &m, 2));
+    if parsed.help {
+        println!("{}", kit_setup::usage());
+        return 0;
+    }
+    if let Some(first) = parsed.positional.first() {
+        process_fail(NAME, &format!("неочікуваний аргумент '{first}'"), 2);
+    }
+    let on = |n: &str| matches!(parsed.named.get(n), Some(cli::Value::Switch(true)));
+    let a = kit_setup::Args {
+        positional: parsed.positional.clone(),
+        dry: on("DryRun"),
+        json: on("Json"),
+        no_permissions: on("NoPermissions"),
+        no_gitignore: on("NoGitignore"),
+        no_profile: on("NoProfile"),
+        no_worktree_include: on("NoWorktreeInclude"),
+        set_version: on("SetVersion"),
+    };
+    let plugin = plugin_root().unwrap_or_else(|e| process_fail(NAME, &e, 3));
+    match kit_setup::run(&process_cwd(NAME), &plugin, &a) {
+        Ok(lines) => {
+            print_lines(&lines);
+            0
+        }
+        Err(f) => process_fail(NAME, &f.message, f.code),
+    }
+}
+
 /// `kit review-pack <base> [<head>] [-Out f] [-Context n] [-Exclude g]... [-Split кб] [-Branch]`.
 fn review_pack_command(args: &[String]) -> i32 {
     const NAME: &str = review_pack::COMMAND;
@@ -745,6 +788,9 @@ fn main() {
     }
     if is_command(&command, doc::COMMAND) {
         exit(doc_command(&tokens[1..]));
+    }
+    if is_command(&command, kit_setup::COMMAND) {
+        exit(kit_setup_command(&tokens[1..]));
     }
     if is_command(&command, review_pack::COMMAND) {
         exit(review_pack_command(&tokens[1..]));

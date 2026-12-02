@@ -184,7 +184,7 @@ pub fn parse_version(s: &str) -> Option<(i32, i32, i32)> {
     }
 }
 
-fn checkout_root(cwd: &Path) -> Result<PathBuf, ProfileError> {
+pub fn checkout_root(cwd: &Path) -> Result<PathBuf, ProfileError> {
     let not_git = || ProfileError {
         code: 3,
         message: format!("не git-репозиторій: {}", cwd.display()),
