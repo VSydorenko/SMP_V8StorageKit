@@ -452,6 +452,96 @@ class FakePwsh { static int Main(string[] a) {
     [pscustomobject]@{ Bin = $bin; Marker = (Join-Path $bin 'marker.txt') }
 }
 
+function Initialize-KitFakePlatform {
+    <#
+    .SYNOPSIS
+        Шлях зібраної фальшивої платформи 1С (ціль cargo fake-1cv8, rust/tests/support/fake_1cv8.rs); збирає її,
+        коли exe немає чи він старший за джерело.
+    .DESCRIPTION
+        Run-Tests.ps1 кличе цю функцію раз до старту воркерів, тож воркери знаходять свіжий exe. Немає cargo чи збірка
+        впала — виняток «фальшива платформа не зібрана: <причина>»: тест, якому потрібна платформа, падає з цим
+        текстом, а не пропускається мовчки.
+    #>
+    [CmdletBinding()]
+    param()
+    $rust = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../rust'))
+    $exe = Join-Path $rust 'target/debug/fake-1cv8.exe'
+    $sources = @('tests/support/fake_1cv8.rs', 'Cargo.toml', 'Cargo.lock') | ForEach-Object { Join-Path $rust $_ }
+    $newest = @($sources | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } |
+        Sort-Object -Descending)[0]
+    if ((Test-Path -LiteralPath $exe) -and (Get-Item -LiteralPath $exe).LastWriteTimeUtc -ge $newest) { return $exe }
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        throw 'фальшива платформа не зібрана: cargo не знайдено в PATH (Rust — залежність розробки kit, CLAUDE.md «Середовище розробки»)'
+    }
+    $out = & cargo build --quiet --bin fake-1cv8 --manifest-path (Join-Path $rust 'Cargo.toml') 2>&1
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe)) {
+        throw "фальшива платформа не зібрана: cargo build --bin fake-1cv8 завершився з кодом ${LASTEXITCODE}: $($out -join "`n")"
+    }
+    $exe
+}
+
+function New-KitFakePlatform {
+    <#
+    .SYNOPSIS
+        Копія фальшивої платформи в <Root>\1cv8\<Version>\bin\1cv8.exe зі сценарієм поруч (scenario.json).
+    .DESCRIPTION
+        Формат сценарію — шапка rust/tests/support/fake_1cv8.rs. Повертає Path (exe), Dir (тека exe, там же журнал
+        calls.jsonl) і PlatformRoot (корінь <Root>\1cv8 — для явного кореня платформи dump). Версія в шляху —
+        та, яку kit читає з шляху (Get-KitPlatformVersionFromPath).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [System.Collections.IDictionary]$Scenario = @{},
+        [string]$Version = '8.3.27.9999'
+    )
+    $built = Initialize-KitFakePlatform
+    $platformRoot = Join-Path $Root '1cv8'
+    $dir = Join-Path $platformRoot "$Version\bin"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $exe = Join-Path $dir '1cv8.exe'
+    Copy-Item -LiteralPath $built -Destination $exe -Force
+    [System.IO.File]::WriteAllText((Join-Path $dir 'scenario.json'), ($Scenario | ConvertTo-Json -Depth 16))
+    [pscustomobject]@{ Path = $exe; Dir = $dir; PlatformRoot = $platformRoot }
+}
+
+function Get-KitFakePlatformCalls {
+    <#
+    .SYNOPSIS
+        Журнал викликів фальшивої платформи: об'єкти {op; argv; exit} у порядку викликів (замість Should -Invoke).
+        Журналу немає — платформа не викликалась, виводу немає (обгортайте @(...)).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Platform)
+    $log = Join-Path $Platform.Dir 'calls.jsonl'
+    if (-not (Test-Path -LiteralPath $log)) { return }
+    Get-Content -LiteralPath $log -Encoding UTF8 | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json }
+}
+
+function Get-KitFakeRunnerPath {
+    <# .SYNOPSIS Фальшивий v8-runner (tools/tests/fixtures/runner/v8-runner.cmd) — для -RunnerPath команд у процесі. #>
+    [CmdletBinding()]
+    param()
+    Join-Path $PSScriptRoot 'runner/v8-runner.cmd'
+}
+
+function Set-KitFakeRunnerPlatform {
+    <#
+    .SYNOPSIS
+        Відповідь фальшивого раннера на platforms для воркспейсу: файл fake-platforms.json у теці воркспейсу (робоча
+        тека раннера) з data.selected.designer.path = -V8Path. Без змінної оточення: раннер читає файл з робочої теки.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$WorkspaceDir, [Parameter(Mandatory)][string]$V8Path)
+    $version = Split-Path -Leaf (Split-Path -Parent (Split-Path -Parent $V8Path))
+    $response = [ordered]@{
+        ok = $true; command = 'platforms'
+        data = [ordered]@{ selected = [ordered]@{ designer = [ordered]@{ path = $V8Path; version = $version; source = 'fake'; chosen_by = 'fake' } } }
+        warnings = @(); steps = @()
+    }
+    [System.IO.File]::WriteAllText((Join-Path $WorkspaceDir 'fake-platforms.json'), ($response | ConvertTo-Json -Depth 8))
+}
+
 function New-KitFakeUnicaRegistry {
     <#
     .SYNOPSIS
@@ -611,4 +701,4 @@ function Get-KitBashPath {
     throw "Git Bash не знайдено (git: $git) — тести обгорток bin/ потребують Git for Windows."
 }
 
-Export-ModuleMember -Function New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
+Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
