@@ -20,6 +20,9 @@ if not "%ARGS: --version =%"=="%ARGS%" exit /b 0
 if not "%ARGS: agent =%"=="%ARGS%" type "%FIX%agent-release-ok.json"
 if not "%ARGS: agent =%"=="%ARGS%" exit /b 0
 if "%ARGS: platforms =%"=="%ARGS%" (echo fake v8-runner: unknown command: %* 1>&2 & exit /b 64)
+rem fake-platforms.json in the working dir: platforms answer written by the test (Set-KitFakeRunnerPlatform), no env var.
+if exist fake-platforms.json type fake-platforms.json
+if exist fake-platforms.json exit /b %RCOK%
 if exist v8project.local.yaml type "%FIX%platforms-ok.json"
 if exist v8project.local.yaml exit /b %RCOK%
 type "%FIX%platforms-no-infobase.json"

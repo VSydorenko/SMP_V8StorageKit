@@ -59,10 +59,11 @@ function Get-V8Path {
         throw "Платформи $Version в оточенні немає. Встановлено: $(if ($have) { $have -join ', ' } else { 'жодної' })."
     }
 
-    $candidate = "C:\Program Files\1cv8\$Version\bin\1cv8.exe"
+    # Типовий пошук — лише корінь x64 (x86 тут не шукається; явна -Version вище шукає в усіх коренях).
+    $root = $Roots['x64']
+    $candidate = Join-Path $root "$Version\bin\1cv8.exe"
     if (Test-Path -LiteralPath $candidate) { return $candidate }
 
-    $root = 'C:\Program Files\1cv8'
     if (Test-Path -LiteralPath $root) {
         $found = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -like '8.3.27.*' } |

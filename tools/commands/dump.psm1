@@ -12,7 +12,10 @@ function Invoke-KitDump {
         [Parameter(Mandatory)]$Context,
         [string]$Workspace,
         [string]$Source,
-        [bool]$Apply
+        [bool]$Apply,
+        # Корінь платформ 1С (теки <версія>\bin\1cv8.exe під ним); порожній — типовий C:\Program Files\1cv8 (Get-V8Path).
+        # Явний параметр, не змінна оточення (ADR-0014): тести дають корінь фальшивої платформи.
+        [string]$PlatformRoot
     )
 
     $root = $Context.RepoRoot
@@ -91,7 +94,8 @@ function Invoke-KitDump {
         New-Item -ItemType Directory -Path $src.FullPath -Force | Out-Null
 
         $ext = if ($src.Type -eq 'EXTENSION') { " -Extension $($src.Key)" } else { '' }
-        $r = Invoke-V8Designer -IbSwitch $item.IbSwitch -User $item.Infobase.User -Arguments @(('/DumpConfigToFiles "{0}"{1}' -f $src.FullPath, $ext))
+        $v8 = if ($PlatformRoot) { Get-V8Path -Roots ([ordered]@{ x64 = $PlatformRoot }) } else { '' }
+        $r = Invoke-V8Designer -IbSwitch $item.IbSwitch -User $item.Infobase.User -V8Path $v8 -Arguments @(('/DumpConfigToFiles "{0}"{1}' -f $src.FullPath, $ext))
         if ($r.ExitCode -ne 0) {
             Assert-V8InfobaseNotBusy -Output $r.Output -Infobase $item.Infobase.Name
             throw "Вивантаження $($src.Key) не вдалося: $($r.Output)"

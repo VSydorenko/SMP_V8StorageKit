@@ -151,6 +151,15 @@ if (-not $Full -and -not $Serial -and $Only.Count -eq 0) {
     $Only = $docsTests
 }
 
+# Фальшива платформа 1С (ціль cargo fake-1cv8) — раз до старту воркерів, щоб вони знайшли свіжий exe. Збій тут прогону
+# не зупиняє: тест, якому платформа потрібна, впаде з тим самим текстом (Initialize-KitFakePlatform), а не пропуститься.
+try {
+    Import-Module "$PSScriptRoot/fixtures/KitFixtures.psm1" -Force
+    $null = Initialize-KitFakePlatform
+} catch {
+    Write-Host "УВАГА: $($_.Exception.Message)" -ForegroundColor Yellow
+}
+
 if ($Serial -or $Only.Count -gt 0) {
     # --- Гілка одного процесу: точно як завжди, лише резолвинг файлів. -----
     # Неіснуючий файл — зупинка з переліком, а не мовчазний прогін нуля тестів: описка в

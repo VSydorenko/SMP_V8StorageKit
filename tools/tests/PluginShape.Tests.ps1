@@ -210,10 +210,9 @@ BeforeAll {
         return , $problems.ToArray()
     }
 
+    # Команда процесу — кожна обгортка bin/<ім'я>.ps1: перенесені на Rust модуля .psm1 і рядка в process-commands.txt не мають (#231).
     function script:Get-KitProcessCommandNames([string]$Root) {
-        $listFile = Join-Path $Root 'tools/commands/process-commands.txt'
-        return @(Get-Content -LiteralPath $listFile -Encoding UTF8 |
-                ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+        return @(Get-ChildItem -LiteralPath (Join-Path $Root 'bin') -Filter '*.ps1' -File | ForEach-Object BaseName)
     }
 
     # Довідка команди — від самої команди (підпроцес), бо довідка і є контракт. Кеш на (корінь, команда):
@@ -222,7 +221,7 @@ BeforeAll {
     function script:Get-KitCommandContract([string]$PluginRoot, [string]$Name) {
         $key = "$PluginRoot|$Name"
         if (-not $script:HelpCache.ContainsKey($key)) {
-            $help = (& pwsh -NoProfile -File (Join-Path $PluginRoot 'tools/kit.ps1') $Name -Help 2>&1 | Out-String)
+            $help = (& (Join-Path $PluginRoot 'bin/kit.exe') $Name -Help 2>&1 | Out-String)
             $subs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
             foreach ($m in [regex]::Matches($help, "(?m)^\s*$([regex]::Escape($Name)) ([a-z][a-z0-9-]*)\b")) { [void]$subs.Add($m.Groups[1].Value) }
             $script:HelpCache[$key] = @{ Help = $help; Subs = $subs }

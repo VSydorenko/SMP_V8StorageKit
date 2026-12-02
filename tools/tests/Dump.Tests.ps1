@@ -59,14 +59,10 @@ Describe 'kit dump — прев''ю і штатні зупинки без пла
     }
 }
 
-Describe 'kit dump — мок платформного шару: -Apply без реального 1cv8.exe' {
-    # dump лишалась єдиною командою блоку без покриття Apply-гілки платформним моком —
-    # Sync.Merge.Tests.ps1 і Verify.Tests.ps1 уже мають такий Describe для sync/verify (мок
-    # New-ExtensionInfobase/Invoke-V8Designer -ModuleName StoragePlatform чи verify). Тут той
-    # самий прийом: lib-модулі в порядку module-order.txt, потім САМЕ commands/dump.psm1 у
-    # ЦЬОМУ процесі (не підпроцесом kit.ps1) — лише так Mock -ModuleName бачить приватний
-    # стіл команд саме dump (Mock -ModuleName діє лише в межах названого модуля — урок,
-    # повторений і в Sync.Merge.Tests.ps1, і в Verify.Tests.ps1).
+Describe 'kit dump — фальшива платформа: -Apply без реального 1cv8.exe' {
+    # Платформа — фальшивий процес (New-KitFakePlatform), не Mock: dump бере її з явного кореня -PlatformRoot,
+    # відповідає вона за сценарієм (бази й файли вивантаження, збої), виклики — у журналі (Get-KitFakePlatformCalls).
+    # Команда кличеться в ЦЬОМУ процесі, щоб перевіряти повернений об'єкт (Dumped[0].Files).
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
@@ -80,51 +76,46 @@ Describe 'kit dump — мок платформного шару: -Apply без �
 
     It 'успіх із непорожньою текою — Dumped[0].Files рахує реально записані файли' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'mock-happy') -OverlayText $script:Overlay -WithHooks
-        # Мок навмисно пише РІВНО один файл: не лише "порожня тека" ламає голий .Count під
+        # Платформа навмисно пише РІВНО один файл: не лише "порожня тека" ламає голий .Count під
         # StrictMode (Important 2), а й тека РІВНО з одним елементом — Get-ChildItem тоді
         # віддає скалярний FileInfo, а не масив, і .Count так само кидає
         # PropertyNotFoundException (перевірено окремо, поза Pester). Цей тест ловить обидва
         # варіанти дефекту, а не лише порожню теку.
-        Mock -ModuleName dump Invoke-V8Designer {
-            param($IbSwitch, $Arguments, $User, $Password, $V8Path)
-            if (($Arguments -join ' ') -match '/DumpConfigToFiles "(?<p>[^"]+)"') {
-                Set-Content -LiteralPath (Join-Path $Matches.p 'Configuration.xml') -Value 'x' -Encoding UTF8
-            }
-            [pscustomobject]@{ ExitCode = 0; Output = '' }
-        }
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive 'mock-happy-platform') -Scenario @{
+            infobases = @(@{ ib = 'C:\bases\demo'; files = @{ 'Configuration.xml' = 'x' } }) }
         $ctx = Invoke-KitPreflight -RepoRoot $repo
-        $result = Invoke-KitDump -Context $ctx -Apply $true
+        $result = Invoke-KitDump -Context $ctx -Apply $true -PlatformRoot $script:Platform.PlatformRoot
 
         $result.ExitCode | Should -Be 0
         $result.Dumped.Count | Should -Be 1
         $result.Dumped[0].Files | Should -Be 1
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 1
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 1
     }
 
     It 'успіх (ExitCode 0) з порожньою текою — Files = 0 без винятку на .Count (Important 2)' {
-        # Мок нічого не пише в ціль: платформа штатно повернула 0 файлів (наприклад,
+        # Платформа нічого не пише в ціль: штатно повернула 0 файлів (наприклад,
         # -Extension, якого фактично немає в цій ІБ). Get-ChildItem на щойно створеній
         # порожній теці повертає $null, а не порожню колекцію — саме тут під
         # Set-StrictMode -Version Latest ловили сирий "The property 'Count' cannot be
         # found on this object" замість чесного "Готово. Файлів: 0". Цей тест — доказ
         # дефекту до правки і регресія на майбутнє.
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'mock-empty') -OverlayText $script:Overlay -WithHooks
-        Mock -ModuleName dump Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive 'mock-empty-platform') -Scenario @{
+            infobases = @(@{ ib = 'C:\bases\demo'; files = @{} }) }
         $ctx = Invoke-KitPreflight -RepoRoot $repo
 
         $script:MockEmptyResult = $null
-        { $script:MockEmptyResult = Invoke-KitDump -Context $ctx -Apply $true } | Should -Not -Throw
+        { $script:MockEmptyResult = Invoke-KitDump -Context $ctx -Apply $true -PlatformRoot $script:Platform.PlatformRoot } | Should -Not -Throw
         $script:MockEmptyResult.ExitCode | Should -Be 0
         $script:MockEmptyResult.Dumped[0].Files | Should -Be 0
     }
 
     It 'ExitCode ≠ 0, «база зайнята» у виводі платформи — порада Assert-V8InfobaseNotBusy, не сирий вивід' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'mock-busy') -OverlayText $script:Overlay -WithHooks
-        Mock -ModuleName dump Invoke-V8Designer {
-            [pscustomobject]@{ ExitCode = 1; Output = 'вже відкрита Конфігуратором' }
-        }
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive 'mock-busy-platform') -Scenario @{
+            failures = @(@{ op = 'DumpConfigToFiles'; exit = 1; out = 'вже відкрита Конфігуратором' }) }
         $ctx = Invoke-KitPreflight -RepoRoot $repo
-        { Invoke-KitDump -Context $ctx -Apply $true } | Should -Throw "*зайнята*Конфігуратором*"
+        { Invoke-KitDump -Context $ctx -Apply $true -PlatformRoot $script:Platform.PlatformRoot } | Should -Throw "*зайнята*Конфігуратором*"
     }
 
     It 'джерело типу EXTENSION — Arguments платформи несуть -Extension з ключем джерела' {
@@ -132,14 +123,16 @@ Describe 'kit dump — мок платформного шару: -Apply без �
             '      Alpha_SMB: { truth: vendor, dump: { from: dev } }') -join "`n"
         $ws = [ordered]@{ 'Alpha_SMB' = @{ Sets = @(@{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }) } }
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'mock-ext') -Workspaces $ws -ManifestText $manifest -OverlayText $script:Overlay -WithHooks
-        Mock -ModuleName dump Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive 'mock-ext-platform') -Scenario @{
+            infobases = @(@{ ib = 'C:\bases\demo'; extension = 'Alpha_SMB'; files = @{} }) }
         $ctx = Invoke-KitPreflight -RepoRoot $repo
 
-        $null = Invoke-KitDump -Context $ctx -Apply $true
+        $null = Invoke-KitDump -Context $ctx -Apply $true -PlatformRoot $script:Platform.PlatformRoot
 
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 1 -ParameterFilter {
-            ($Arguments -join ' ') -match '-Extension Alpha_SMB'
-        }
+        $calls = @(Get-KitFakePlatformCalls -Platform $script:Platform)
+        $calls.Count | Should -Be 1
+        $calls[0].op | Should -Be 'DumpConfigToFiles'
+        ($calls[0].argv -join ' ') | Should -Match '-Extension Alpha_SMB'
     }
 }
 
@@ -186,15 +179,15 @@ Describe 'kit dump -Apply — зупинка на невидимій і неза
             New-KitFakeRepo -Root (Join-Path $TestDrive $Name) -Workspaces $ws -ManifestText $manifest -OverlayText $script:Overlay -WithGitignore -WithHooks }
     }
     BeforeEach {
-        Mock -ModuleName dump Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive "platform-$([guid]::NewGuid().ToString('N'))") -Scenario @{ infobases = @(@{ ib = 'C:\bases\demo'; files = @{} }) }
     }
     It 'файл під .git/info/exclude — зупинка з переліком і рецептом, тека ціла, платформа не запускалась' {
         $repo = New-DumpInvRepo 'dinv-ignored'
         Add-Content -LiteralPath (Join-Path $repo '.git/info/exclude') -Value 'Alpha_SMB/cfe/src/mine.txt' -Encoding UTF8
         Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/cfe/src/mine.txt') -Value 'робота' -Encoding UTF8
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*dump -Apply зупинено*невидима робота під набором*ignored*mine.txt*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         Join-Path $repo 'Alpha_SMB/cfe/src/mine.txt' | Should -Exist
         Join-Path $repo 'Alpha_SMB/cfe/src/Configuration.xml' | Should -Exist
     }
@@ -206,18 +199,18 @@ Describe 'kit dump -Apply — зупинка на невидимій і неза
         $f = Join-Path $repo 'Alpha_SMB/cfe/src/Configuration.xml'
         Set-Content -LiteralPath $f -Value 'правка людини' -Encoding UTF8
         git -C $repo update-index "--$Flag" Alpha_SMB/cfe/src/Configuration.xml
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*невидима робота під набором*flagged*Configuration.xml*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         (Get-Content -LiteralPath $f -Raw) | Should -BeLike '*правка людини*'
     }
     It 'gitlink під набором — зупинка, платформа не запускалась' {
         $repo = New-DumpInvRepo 'dinv-gitlink'
         $sha = (git -C $repo rev-parse HEAD).Trim()
         git -C $repo update-index --add --cacheinfo "160000,$sha,Alpha_SMB/cfe/src/sub"
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*невидима робота під набором*gitlink*sub*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         Join-Path $repo 'Alpha_SMB/cfe/src/Configuration.xml' | Should -Exist
     }
     It 'вкладений git-репозиторій — зупинка (nested-repo), історія ціла, платформа не запускалась' {
@@ -226,9 +219,9 @@ Describe 'kit dump -Apply — зупинка на невидимій і неза
         New-Item -ItemType Directory -Path $nest -Force | Out-Null
         git -C $nest init -q
         Set-Content -LiteralPath (Join-Path $nest 'history.txt') -Value 'історія' -Encoding UTF8
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*невидима робота під набором*nested-repo*Alpha_SMB/cfe/src/nest*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         Join-Path $nest '.git' | Should -Exist
         Join-Path $nest 'history.txt' | Should -Exist
     }
@@ -238,17 +231,17 @@ Describe 'kit dump -Apply — зупинка на невидимій і неза
         New-Item -ItemType Directory -Path $target -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $target 'keep.txt') -Value 'ціль' -Encoding UTF8
         New-Item -ItemType Junction -Path (Join-Path $repo 'Alpha_SMB/cfe/src/lnk') -Target $target | Out-Null
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*невидима робота під набором*link*Alpha_SMB/cfe/src/lnk*прибрати посилання з набору*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         Join-Path $target 'keep.txt' | Should -Exist
     }
     It 'звичайна незакомічена зміна (невідстежуваний файл) — зупинка, тека ціла, платформа не запускалась' {
         $repo = New-DumpInvRepo 'dinv-dirty-untracked'
         Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/cfe/src/Нова.xml') -Value 'нова форма' -Encoding UTF8
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*dump -Apply зупинено*незакомічен*Alpha_SMB/cfe/src/Нова.xml*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         Join-Path $repo 'Alpha_SMB/cfe/src/Нова.xml' | Should -Exist
     }
     It 'три незакомічені файли в новій теці — стоп-перелік містить рівно три записи (лічильник Get-KitDirtyRecords, не один згорнутий)' {
@@ -258,18 +251,18 @@ Describe 'kit dump -Apply — зупинка на невидимій і неза
         $dir = Join-Path $repo 'Alpha_SMB/cfe/src/НоваТека'
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         1..3 | ForEach-Object { Set-Content -LiteralPath (Join-Path $dir "Ф$_.xml") -Value "файл $_" -Encoding UTF8 }
-        $msg = try { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true; '' } catch { $_.Exception.Message }
+        $msg = try { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot; '' } catch { $_.Exception.Message }
         $msg | Should -BeLike '*dump -Apply зупинено*'
         ([regex]::Matches($msg, '\(набір Alpha_SMB\)')).Count | Should -Be 3
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
     }
     It 'звичайна незакомічена зміна (змінений відстежуваний файл) — зупинка, правка на місці' {
         $repo = New-DumpInvRepo 'dinv-dirty-tracked'
         $f = Join-Path $repo 'Alpha_SMB/cfe/src/Configuration.xml'
         Set-Content -LiteralPath $f -Value 'правка' -Encoding UTF8
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*незакомічен*Configuration.xml*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         (Get-Content -LiteralPath $f -Raw) | Should -BeLike '*правка*'
     }
     It 'контроль: чисте дерево з похідним (ConfigDumpInfo.xml, Ext/ParentConfigurations) — зупинки немає, платформа запущена' {
@@ -280,13 +273,13 @@ Describe 'kit dump -Apply — зупинка на невидимій і неза
         Set-Content -LiteralPath (Join-Path $d 'Vendor.cf') -Value 'cf' -Encoding ascii
         git -C $repo check-ignore -q 'Alpha_SMB/cfe/src/ConfigDumpInfo.xml'; $LASTEXITCODE | Should -Be 0 -Because 'контроль має спиратись на справді ігнорований файл'
         (git -C $repo status --porcelain) | Should -BeNullOrEmpty
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } | Should -Not -Throw
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 1
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } | Should -Not -Throw
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 1
     }
     It 'контроль: чисте дерево без похідного — зупинки немає, платформа запущена' {
         $repo = New-DumpInvRepo 'dinv-clean'
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } | Should -Not -Throw
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 1
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } | Should -Not -Throw
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 1
     }
 }
 
@@ -301,24 +294,24 @@ Describe 'kit dump -Apply — вендорське дерево (гітігно�
         $script:Overlay = "infobases:`n  dev:`n    connection: 'File=C:\bases\demo;'`n    user: 'Адмін'"
     }
     BeforeEach {
-        Mock -ModuleName dump Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive "platform-$([guid]::NewGuid().ToString('N'))") -Scenario @{ infobases = @(@{ ib = 'C:\bases\demo'; files = @{} }) }
     }
     It 'truth: vendor, файли дампу в гітігнорованому дереві — зупинки немає, платформа запущена (інакше dump не пройшов би у штатному репозиторії)' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'dinv-vendor') -OverlayText $script:Overlay -WithGitignore -WithHooks
         Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/cf/src/Configuration.xml') -Value 'кеш дампу' -Encoding UTF8
         git -C $repo check-ignore -q 'Alpha_SMB/cf/src/Configuration.xml'; $LASTEXITCODE | Should -Be 0 -Because 'контроль має спиратись на справді ігнорований файл'
         @(Get-KitInvisibleWork -RepoRoot $repo -RepoPath 'Alpha_SMB/cf/src' | Where-Object Kind -eq 'ignored') | Should -Not -HaveCount 0
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } | Should -Not -Throw
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 1
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } | Should -Not -Throw
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 1
     }
     It 'truth: vendor, але всередині вкладений репозиторій — зупинка (виняток лише для «ignored»)' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'dinv-vendor-nested') -OverlayText $script:Overlay -WithGitignore -WithHooks
         $nest = Join-Path $repo 'Alpha_SMB/cf/src/nest'
         New-Item -ItemType Directory -Path $nest -Force | Out-Null
         git -C $nest init -q
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*невидима робота під набором*nested-repo*Alpha_SMB/cf/src/nest*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
     }
 }
 
@@ -333,7 +326,7 @@ Describe 'kit dump -Apply — vendor: решта видів невидимої �
         $script:Overlay = "infobases:`n  dev:`n    connection: 'File=C:\bases\demo;'`n    user: 'Адмін'"
     }
     BeforeEach {
-        Mock -ModuleName dump Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive "platform-$([guid]::NewGuid().ToString('N'))") -Scenario @{ infobases = @(@{ ib = 'C:\bases\demo'; files = @{} }) }
     }
     It 'truth: vendor, гітігноровані файли дампу і junction у дереві — зупинка (link), ціль посилання ціла, платформа не запускалась' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'dinv-vendor-junction') -OverlayText $script:Overlay -WithGitignore -WithHooks
@@ -342,9 +335,9 @@ Describe 'kit dump -Apply — vendor: решта видів невидимої �
         New-Item -ItemType Directory -Path $target -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $target 'keep.txt') -Value 'ціль' -Encoding UTF8
         New-Item -ItemType Junction -Path (Join-Path $repo 'Alpha_SMB/cf/src/lnk') -Target $target | Out-Null
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*невидима робота під набором*link*Alpha_SMB/cf/src/lnk*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         Join-Path $target 'keep.txt' | Should -Exist
         Join-Path $repo 'Alpha_SMB/cf/src/Configuration.xml' | Should -Exist
     }
@@ -356,9 +349,9 @@ Describe 'kit dump -Apply — vendor: решта видів невидимої �
         git -C $repo commit -q -m 'відстежується' 2>&1 | Out-Null
         Set-Content -LiteralPath $f -Value 'правка людини' -Encoding UTF8
         git -C $repo update-index --assume-unchanged Alpha_SMB/cf/src/Configuration.xml
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*невидима робота під набором*flagged*Configuration.xml*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         (Get-Content -LiteralPath $f -Raw) | Should -BeLike '*правка людини*'
     }
     It 'два джерела: друге брудне — перше лишається цілим (усі джерела перевіряються до першого видалення), платформа не запускалась' {
@@ -369,9 +362,9 @@ Describe 'kit dump -Apply — vendor: решта видів невидимої �
             @{ Name = 'Ext_Two'; Type = 'EXTENSION'; Path = 'ext2/src' }) } }
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'dinv-order') -Workspaces $ws -ManifestText $manifest -OverlayText $script:Overlay -WithGitignore -WithHooks
         Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/ext2/src/Нова.xml') -Value 'нова форма' -Encoding UTF8
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw '*незакомічен*Alpha_SMB/ext2/src/Нова.xml*'
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         Join-Path $repo 'Alpha_SMB/ext1/src/Configuration.xml' | Should -Exist -Because 'перше джерело чисте, але зупинка має настати до будь-якого видалення'
         Join-Path $repo 'Alpha_SMB/ext2/src/Нова.xml' | Should -Exist
     }
@@ -400,7 +393,7 @@ Describe 'kit dump -Apply — набір за junction: kit нічого не в
             (Get-ChildItem -LiteralPath $Target -Recurse -File -Force | Sort-Object FullName | ForEach-Object { "$($_.FullName.Substring($Target.Length))=$((Get-Content -LiteralPath $_.FullName -Raw))" }) -join '|' }
     }
     BeforeEach {
-        Mock -ModuleName dump Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive "platform-$([guid]::NewGuid().ToString('N'))") -Scenario @{ infobases = @(@{ ib = 'C:\bases\demo'; files = @{} }) }
     }
     It '<Mode>: junction назовні — зупинка (link), платформа не запускалась, вміст цілі цілий' -ForEach @(
         @{ Mode = 'e2' }
@@ -413,9 +406,9 @@ Describe 'kit dump -Apply — набір за junction: kit нічого не в
         $target = Set-SetBehindLink -Repo $repo -Mode $Mode -Parent 'cfe' -Leaf 'src' -Tag 'dump'
         $before = Get-LinkTargetState $target
         $expected = if ($Mode -eq 'e2') { 'Alpha_SMB/cfe' } else { 'Alpha_SMB/cfe/src' }
-        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true } |
+        { Invoke-KitDump -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -PlatformRoot $script:Platform.PlatformRoot } |
             Should -Throw "*невидима робота під набором*link*$expected*"
-        Should -Invoke -ModuleName dump Invoke-V8Designer -Times 0
+        @(Get-KitFakePlatformCalls -Platform $script:Platform).Count | Should -Be 0
         Get-LinkTargetState $target | Should -Be $before
         $before | Should -BeLike '*keep.txt=чужа ціль*'
     }
