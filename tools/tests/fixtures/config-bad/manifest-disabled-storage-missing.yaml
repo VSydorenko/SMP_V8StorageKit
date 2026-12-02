@@ -1,7 +1,7 @@
 #@ target: manifest
 #@ check: manifest
 #@ starts: Маніфест {path}, воркспейс 'Alpha_SMB', джерело 'base' — truth: storage потребує блоку storage: { path: … }.
-#@ note: вимкнене джерело проходить ті самі правила truth, що й увімкнене (спека B1 §5.1.1)
+#@ note: вимкнене джерело проходить ті самі правила truth, що й увімкнене (ADR-0022)
 version: 1
 product: Fake
 workspaces:

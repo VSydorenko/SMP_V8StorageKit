@@ -428,7 +428,7 @@ fn read_source(src: &Mapping, key: String, swhere: &str) -> Result<ManifestSourc
     })
 }
 
-/// `enabled`/`reason` (§5.1.1): правила `truth` вище діють і для вимкненого джерела — зняти позначку можна без
+/// `enabled`/`reason` (ADR-0022): правила `truth` вище діють і для вимкненого джерела — зняти позначку можна без
 /// іншої правки. `enabled` — лише булевий скаляр; `enabled: false` вимагає непорожнього `reason`, `reason` без
 /// `enabled: false` — помилка. Значення в текст не потрапляють.
 fn read_enabled(src: &Mapping, swhere: &str) -> Result<(bool, Option<String>), ConfigError> {
@@ -585,7 +585,7 @@ mod tests {
         format!("version: 1\nproduct: p\nworkspaces:\n  - path: a\n    sources:\n      k: {src}\n")
     }
 
-    // §5.1.1, інваріант 2 плану B1: `enabled: false` + `reason` і `truth: derived` приймаються; `reason` без
+    // ADR-0022: `enabled: false` + `reason` і `truth: derived` приймаються; `reason` без
     // `enabled: false`, `enabled: false` без непорожнього `reason`, не булеве `enabled`, `derived` зі `storage:`/`dump:` —
     // помилка; вимкнене джерело проходить ті самі правила `truth`. Тексти — як у PowerShell.
     #[test]

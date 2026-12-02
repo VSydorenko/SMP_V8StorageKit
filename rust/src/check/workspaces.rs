@@ -188,7 +188,7 @@ fn main_branch(c: &mut Collector, ctx: &Context, manifest: &Manifest) {
 
 /// `unique-keys`: ключі `truth: storage` унікальні в межах репозиторію (гілка `storage/<ключ>` одна).
 /// Порівняння без регістру (refs на NTFS); не залежить від `-Workspace`/`-Source`. Рахуються джерела контексту й
-/// вимкнені джерела (план B1, рішення 2: гілка стане спільною, щойно позначку знімуть); `truth` і порядок — з
+/// вимкнені джерела (#152: гілка стане спільною, щойно позначку знімуть); `truth` і порядок — з
 /// маніфесту, бо вимкнене джерело в контексті `truth` не несе.
 fn unique_keys(c: &mut Collector, ctx: &Context, manifest: &Manifest) {
     let counted = |w: &str, k: &str| {

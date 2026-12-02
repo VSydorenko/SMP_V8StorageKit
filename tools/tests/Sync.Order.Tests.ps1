@@ -63,7 +63,7 @@ Describe 'kit sync — порядок джерел клієнтського во
         $out | Should -Not -BeLike '*не синхронізовано*'
     }
 
-    It 'вимкнене джерело без source-set (B1 §5.1.2): префлайт Strict не зупиняється, прев''ю обробляє звичайні джерела' {
+    It 'вимкнене джерело без source-set: префлайт Strict не зупиняється, прев''ю обробляє звичайні джерела' {
         $lines = [System.Collections.Generic.List[string]]::new()
         foreach ($l in 'version: 1', 'product: Fake', 'workspaces:', '  - path: Client_UNF', '    sources:') { $lines.Add($l) }
         foreach ($k in 'ExtA', 'base', 'Доработки') {

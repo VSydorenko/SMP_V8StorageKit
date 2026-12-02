@@ -20,7 +20,7 @@ Glossary: `docs/GLOSSARY.md` (головний checkout, еталон вивод
 - Команди сховища (`sync`, `verify`, `adopt`, `dump`, `provision`, `supply-marker`, `install-hooks`) і їхні модулі
   — фаза 3 (#54), сесія `smp-v8storagekit-91`; межа — §4.
 - Зміни `doc anchors`, `doc refs`, `doc history` і розділ `Decisions outside ADR` у `kit-scan` — блок D (#115,
-  план блоку D від 2026-11-27 у теці планів гілки `issue-115-block-d-process`). Ця спека
+  злито, 2.0.13: цільова поведінка — код `main`; межі, які перенести свідомо, — коментарі в #168 і #169). Ця спека
   описує стан **після** злиття D: R4 і R5 переносять уже змінену поведінку.
 - Хук старту сесії для репозиторіїв з `permissions.additionalDirectories` (#93, друга частина) — OQ-1.
 - Рівні тестів 1С (`syntax`, `yaxunit`), поле `reporter`, `--at`, `--last` agent-kit (ADR-0026 п. 6).

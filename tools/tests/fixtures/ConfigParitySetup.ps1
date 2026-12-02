@@ -240,7 +240,7 @@ function script:Compare-ParityRun {
 #   KD-9 запис `sources` без значення — ім'я не друкується
 #   KD-10 `enabled` маніфесту — булеве лише в написанні YAML 1.2 core (`false`, `False`, `FALSE`); PowerShell
 #         (powershell-yaml, `[bool]::TryParse`) бере за булеве й `fAlSe`, Rust (`serde_yaml`) читає його рядком і
-#         відмовляє: рядок на місці `enabled` — помилка (план B1 2026-11-28, рішення 3), розширювати схему не варто
+#         відмовляє: рядок на місці `enabled` — помилка, розширювати схему не варто
 $script:KnownDifferences = 'KD-1', 'KD-2', 'KD-3', 'KD-4', 'KD-5', 'KD-6', 'KD-7', 'KD-8', 'KD-9', 'KD-10'
 
 # Заголовок фікстури: рядки `#@ ключ: значення` на початку файла. Ключі: target (manifest|overlay|project|local),

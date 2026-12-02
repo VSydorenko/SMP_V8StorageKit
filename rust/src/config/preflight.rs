@@ -111,7 +111,7 @@ pub struct Source {
     pub branch: Option<String>,
 }
 
-/// Вимкнене джерело маніфесту (`enabled: false`, §5.1.2): з source-set не звіряється й у джерела контексту не
+/// Вимкнене джерело маніфесту (`enabled: false`, ADR-0022): з source-set не звіряється й у джерела контексту не
 /// потрапляє. `reason` — уже санітизований (`sanitize_reason`, у лапках): сирий текст причини в контекст не йде.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisabledSource {
@@ -402,7 +402,7 @@ pub fn preflight(repo_root: &Path, mode: Mode) -> Result<Context, PreflightStop>
         let mut sources = Vec::new();
         for src in &ws.sources {
             // Вимкнене джерело не звіряється з source-set: їх поєднання ловить `check`, а зупинка тут блокувала б
-            // усі джерела (§5.1.2). Невимкнене без source-set — помилка, як і було (ADR-0022 п. 3).
+            // усі джерела. Невимкнене без source-set — помилка, як і було (ADR-0022 п. 3).
             if !src.enabled {
                 disabled_sources.push(DisabledSource {
                     workspace: ws.path.clone(),
@@ -559,7 +559,7 @@ pub fn select_sources<'a>(
     Ok(sources)
 }
 
-/// Зупинка `-Source <ключ вимкненого джерела>` (§5.1.2) — та сама в `select_sources` і `check` (`validate_names`).
+/// Зупинка `-Source <ключ вимкненого джерела>` — та сама в `select_sources` і `check` (`validate_names`).
 /// `safe_reason` — результат `sanitize_reason`.
 pub fn disabled_source_stop(key: &str, safe_reason: &str) -> String {
     format!("джерело '{key}' вимкнене в маніфесті: {safe_reason}")
@@ -926,9 +926,9 @@ mod tests {
         assert_eq!(strict.check.as_deref(), Some("source"));
     }
 
-    // §5.1.2: вимкнене джерело без source-set не зупиняє префлайт (навіть Strict), іде в `disabled_sources` із
-    // санітизованою причиною й не потрапляє в джерела контексту. Невимкнене без source-set — зупинка (інваріант 1
-    // плану B1; тест вище `lenient_collects_workspace_and_source_findings_in_order`).
+    // Вимкнене джерело без source-set не зупиняє префлайт (навіть Strict), іде в `disabled_sources` із
+    // санітизованою причиною й не потрапляє в джерела контексту. Невимкнене без source-set — зупинка (тест вище
+    // `lenient_collects_workspace_and_source_findings_in_order`).
     #[test]
     fn disabled_source_without_set_is_listed_not_stopped_and_selecting_it_stops() {
         let manifest = "version: 1\nproduct: P\nworkspaces:\n  - path: ws\n    sources:\n      cf: { truth: storage, storage: { path: 'C:\\st' } }\n      ext: { truth: git }\n      Off: { truth: storage, storage: { path: 'C:\\o' }, enabled: false, reason: \"нема\\n<b>\" }\n";
