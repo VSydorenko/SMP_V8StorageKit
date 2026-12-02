@@ -738,28 +738,47 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
         function script:Add-Owner2 { param([string]$Repo)
             $dir = Join-Path $Repo 'Alpha_SMB/cf/src'; New-Item -ItemType Directory -Path $dir -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $dir 'Configuration.xml') -Encoding UTF8 -NoNewline -Value (New-KitFakeConfigurationXml -Name 'base') }
+        # Платформа й раннер — фальшиві процеси, не Mock: фальшивий v8-runner (-RunnerPath) віддає на platforms шлях фальшивої
+        # платформи; порожню базу kit створює справжнім CreateInfobase фальшивої платформи; «раннера питали» (runner:platforms)
+        # і «платформа кликалась» — рядки журналу цієї платформи (Get-KitFakePlatformCalls).
+        $script:Runner = Get-KitFakeRunnerPath
+        function script:Use-ProvisionPlatform {
+            param([string]$Repo, [string]$Name)
+            $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-platform")
+            # Файли раннера лежать у воркспейсі всередині репозиторію: без виключення копія брудна.
+            Add-Content -LiteralPath (Join-Path $Repo '.git/info/exclude') -Value @('fake-platforms.json', 'fake-runner-journal.txt') -Encoding UTF8
+            foreach ($ws in @((Invoke-KitPreflight -RepoRoot $Repo).Workspaces)) {
+                Set-KitFakeRunnerPlatform -WorkspaceDir $ws.FullPath -V8Path $script:Platform.Path -Journal $script:Platform
+            }
+        }
+        function script:Get-Ops { param([string]$Op) @(Get-KitFakePlatformCalls -Platform $script:Platform | Where-Object op -eq $Op) }
     }
     It 'непридатне дерево (рецепт (i)), файлова порожня: CreatedBy = kit; створення з -NoReplace на платформі раннера' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-kit') -Workspaces $script:StorageWs2 -NoSourceTrees -WithHooks
-        Mock -ModuleName provision New-V8FileInfobase { }
-        Mock -ModuleName provision Get-KitAgentPlatform { 'C:\fake\1cv8.exe' }
-        $r = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath 'fake-runner.exe' 6>&1
+        Use-ProvisionPlatform -Repo $repo -Name 'cb-kit'
+        # Шпигун, а не заміна: справжня функція кличе фальшиву платформу. -NoReplace у журналі платформи не видно.
+        Mock -ModuleName provision New-V8FileInfobase { V8\New-V8FileInfobase @PesterBoundParameters }
+        $r = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner 6>&1
         $res = @($r | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[0]
         @($res.Provisioned).Count | Should -Be 1
         $res.Provisioned[0].CreatedBy | Should -Be 'kit'
-        Should -Invoke -ModuleName provision Get-KitAgentPlatform -Times 1 -ParameterFilter { $RunnerPath -eq 'fake-runner.exe' }
-        Should -Invoke -ModuleName provision New-V8FileInfobase -Times 1 -ParameterFilter { $NoReplace -and $V8Path -eq 'C:\fake\1cv8.exe' }
+        # Платформу обрав раннер (один запит), і порожню базу створила саме ця платформа — за шляхом бази агента.
+        (Get-Ops 'runner:platforms').Count | Should -Be 1
+        $create = Get-Ops 'CreateInfobase'
+        $create.Count | Should -Be 1
+        ([string[]]$create[0].argv -join ' ') | Should -BeLike ('*File=' + (Join-Path $repo 'Alpha_SMB/build/ib').Replace('/', '\') + ';*')
+        Should -Invoke -ModuleName provision New-V8FileInfobase -Times 1 -Exactly -ParameterFilter { $NoReplace -and $V8Path -eq $script:Platform.Path }
+        Join-Path $repo 'Alpha_SMB/build/ib/1Cv8.1CD' | Should -Exist
     }
     It 'рецепт (ii): дерево є, поставка stale, бази немає — -Apply створює порожню базу (kit) і не друкує infobase.create' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-ii') -Workspaces $script:StorageWs2 -WithSupply -WithGitignore -WithHooks
         [System.IO.File]::WriteAllBytes((Join-Path $repo 'Alpha_SMB/cf/src/Ext/ParentConfigurations.bin'), [byte[]](1..77))
-        Mock -ModuleName provision New-V8FileInfobase { }
-        Mock -ModuleName provision Get-KitAgentPlatform { 'C:\fake\1cv8.exe' }
-        $out = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath 'fake-runner.exe' 6>&1
+        Use-ProvisionPlatform -Repo $repo -Name 'cb-ii'
+        $out = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner 6>&1
         $text = ($out | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | Out-String)
         $res = @($out | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[0]
         $res.Provisioned[0].CreatedBy | Should -Be 'kit'
-        Should -Invoke -ModuleName provision New-V8FileInfobase -Times 1
+        (Get-Ops 'CreateInfobase').Count | Should -Be 1
         $text | Should -BeLike '*рецепт (ii)*'
         $text | Should -Not -BeLike '*infobase.create*'
     }
@@ -768,11 +787,10 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
         $mem = Join-Path $repo 'Alpha_SMB/.local/infobases/origin'
         New-Item -ItemType Directory -Path $mem -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $mem 'generation.json') -Value '{}'
-        Mock -ModuleName provision New-V8FileInfobase { }
-        Mock -ModuleName provision Get-KitAgentPlatform { 'C:\fake\1cv8.exe' }
-        { Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath 'fake-runner.exe' 6>&1 } |
+        Use-ProvisionPlatform -Repo $repo -Name 'cb-stale-mem'
+        { Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner 6>&1 } |
             Should -Throw '*видаліть теку пам''яті раннера*'
-        Should -Invoke -ModuleName provision New-V8FileInfobase -Times 0
+        (Get-Ops 'CreateInfobase').Count | Should -Be 0
         Join-Path $mem 'generation.json' | Should -Exist
         Join-Path $repo 'Alpha_SMB/build/ib' | Should -Not -Exist
     }
@@ -791,14 +809,14 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
     It 'придатне дерево, файлова порожня: CreatedBy = unica, kit платформу не кличе й раннера не питає' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-unica') -WithHooks
         Add-Owner2 -Repo $repo
-        Mock -ModuleName provision New-V8FileInfobase { }
-        Mock -ModuleName provision Get-KitAgentPlatform { 'C:\fake\1cv8.exe' }
-        Mock -ModuleName provision Get-KitRunnerPath { 'fake-runner.exe' }
+        Use-ProvisionPlatform -Repo $repo -Name 'cb-unica'
+        # Без -RunnerPath: пошук раннера теж не мав статись. Заглушка лише кидає — справжнього раннера не знайде.
+        Mock -ModuleName provision Get-KitRunnerPath { throw 'раннера не мали шукати' }
         $r = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true 6>&1
         @($r | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[0].Provisioned[0].CreatedBy | Should -Be 'unica'
-        Should -Invoke -ModuleName provision New-V8FileInfobase -Times 0
-        Should -Invoke -ModuleName provision Get-KitAgentPlatform -Times 0
-        Should -Invoke -ModuleName provision Get-KitRunnerPath -Times 0
+        # Ні платформа (жодної операції, зокрема CreateInfobase), ні раннер (ні agent, ні platforms) не кликались.
+        @(Get-KitFakePlatformCalls -Platform $script:Platform) | Should -HaveCount 0
+        Should -Invoke -ModuleName provision Get-KitRunnerPath -Times 0 -Exactly
     }
     It 'серверна Existing: CreatedBy = existing' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-existing') -WithHooks
