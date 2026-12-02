@@ -363,7 +363,14 @@ fn adopt_source(
 
     // Перша перевірка git — трейлер Storage-Version на вершині дзеркала.
     let version = storage_branch::last_storage_version(root, &mirror)
-        .map_err(|_| format!("Вершина гілки {mirror} не має числового трейлера Storage-Version: — гілку писав не sync. Розбір: kit check."))?
+        .map_err(|e| {
+            // Текст «гілку писав не sync» — лише для трейлера; збій git — дослівно (`Get-KitStorageBranchLastVersion`).
+            if e.starts_with("Вершина ") {
+                format!("Вершина гілки {mirror} не має числового трейлера Storage-Version: — гілку писав не sync. Розбір: kit check.")
+            } else {
+                e
+            }
+        })?
         .ok_or_else(|| format!("Гілки '{mirror}' немає."))?;
 
     // -text на шляху джерела: інакше git застосує core.autocrlf/safecrlf машини вже ПІСЛЯ стирання дерева.

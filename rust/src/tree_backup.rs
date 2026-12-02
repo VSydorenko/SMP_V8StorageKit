@@ -177,12 +177,14 @@ pub struct InvisibleWork {
 
 /// Похідне під набором (службові файли платформи й kit; поставка) — гітігнороване законно. Одне джерело з
 /// `templates/gitignore` і `$script:KitDerivedIgnoredPattern`.
+/// Без регістру, як `-notmatch` у PowerShell.
 fn is_derived(path: &str) -> bool {
-    let leaf = path.rsplit('/').next().unwrap_or(path);
-    leaf == "ConfigDumpInfo.xml"
-        || leaf == "DumpFilesIndex.txt"
-        || path.starts_with("Ext/ParentConfigurations/")
-        || path.contains("/Ext/ParentConfigurations/")
+    let path = crate::case_guard::fold(path);
+    let leaf = path.rsplit('/').next().unwrap_or(&path);
+    leaf == "CONFIGDUMPINFO.XML"
+        || leaf == "DUMPFILESINDEX.TXT"
+        || path.starts_with("EXT/PARENTCONFIGURATIONS/")
+        || path.contains("/EXT/PARENTCONFIGURATIONS/")
 }
 
 const REPARSE_POINT: u32 = 0x400;
@@ -269,7 +271,8 @@ pub fn invisible_work(repo_root: &Path, repo_path: &str) -> Result<Vec<Invisible
         .filter(|r| r.kind == "gitlink")
         .map(|r| r.path.trim_end_matches('/').to_string())
         .collect();
-    let root_full = repo_full.join(repo_path);
+    // `GetFullPath`: `.` і `..` у шляху набору згорнуто.
+    let root_full = std::path::absolute(repo_full.join(repo_path)).map_err(|e| e.to_string())?;
     let repo_str = repo_full
         .to_string_lossy()
         .trim_end_matches(['\\', '/'])
