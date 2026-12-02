@@ -31,7 +31,7 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, install_hooks, kit_setup, pr_gate, profile, review_pack,
+    adopt, check, cli, config, doc, dump, install_hooks, kit_setup, pr_gate, profile, review_pack,
     runner, sdd, session_board, session_check, supply_marker, unica, verify,
 };
 use std::ffi::OsString;
@@ -92,6 +92,7 @@ fn print_help(root: Option<&Path>) {
     names.push(install_hooks::COMMAND.to_string());
     names.push(supply_marker::COMMAND.to_string());
     names.push(verify::COMMAND.to_string());
+    names.push(dump::COMMAND.to_string());
     names.sort();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
@@ -478,6 +479,25 @@ fn verify_command(args: &[String]) -> i32 {
             .map(PathBuf::from),
     };
     verify::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
+/// `kit dump [-RepoRoot p] [-Workspace w] [-Source s] [-PlatformRoot p] [-Apply]`: префлайт `Mode::Strict` → `dump::run`.
+/// Коди: 0 — прев'ю, дамп виконано чи вивантажувати нічого; 1 — зупинка (`dump: ERROR …`); 2 — помилка виклику.
+fn dump_command(args: &[String]) -> i32 {
+    const NAME: &str = dump::COMMAND;
+    let Some((parsed, ctx)) = storage_command(NAME, args, &["Workspace", "Source", "PlatformRoot"])
+    else {
+        return 0;
+    };
+    let opts = dump::Options {
+        workspace: str_arg(&parsed, "Workspace"),
+        source: str_arg(&parsed, "Source"),
+        apply: switch_arg(&parsed, "Apply"),
+        platform_root: str_arg(&parsed, "PlatformRoot")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+    };
+    dump::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
 }
 
 /// `kit install-hooks [-RepoRoot p] [-Apply]`: префлайт `Mode::Strict` → `install_hooks::run`. `-Workspace`/`-Source`
@@ -885,6 +905,9 @@ fn main() {
     }
     if is_command(&command, verify::COMMAND) {
         exit(verify_command(&tokens[1..]));
+    }
+    if is_command(&command, dump::COMMAND) {
+        exit(dump_command(&tokens[1..]));
     }
     if is_command(&command, adopt::COMMAND) {
         exit(adopt_command(&tokens[1..]));
