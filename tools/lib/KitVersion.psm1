@@ -6,7 +6,7 @@
       версія плагіна  — .claude-plugin/plugin.json, поле version;
       версія проєкту  — v8storagekit.version у .agents/kit.profile.json (поля немає — 0.1.0);
       що зробити при оновленні — чекліст запису в CHANGELOG.md у корені плагіна.
-    Тут єдиний розбір формату для kit-setup, kit-scan і перевірок. Rust-пара Get-KitProjectVersion —
+    Тут єдиний розбір формату для kit-setup і перевірок. Rust-пара Get-KitProjectVersion —
     kit::profile::project_version (rust/src/profile.rs), її кличе хук старту сесії; міняючи правило версії
     (ADR-0020), міняй обидві.
 

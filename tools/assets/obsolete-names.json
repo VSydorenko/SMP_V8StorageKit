@@ -19,6 +19,7 @@
   "commands": {
     "tools/kit.ps1": "kit",
     "tools/kit-process.ps1": "kit",
+    "kit-scan": "kit-setup -DryRun",
     "kit build": "unica.run: download з бази агента (.cfe/.cf; make — лише .epf/.erf чи без бази агента)"
   },
   "unicaTools": [

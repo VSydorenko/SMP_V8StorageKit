@@ -56,7 +56,8 @@ Describe 'kit-setup — підключення проєкту' {
         $r2 = Invoke-Setup $repo
         $r2.Code | Should -Be 0 -Because $r2.Out
         (Get-Hashes $repo) | Should -Be $first -Because $r2.Out
-        $r2.Out | Should -Match '(?m)^next: kit-scan\r?$' -Because $r2.Out
+        $r2.Out | Should -Match '(?m)^## Kit version\r?$' -Because $r2.Out
+        $r2.Out | Should -Not -Match '(?m)^next:' -Because 'нічого міняти — кроку немає'
         # Контроль, що вміє впасти: «kit-setup пише settings.json» створило б файл (і на звичайному запуску, і на -DryRun).
         Test-Path -LiteralPath (Join-Path $repo '.claude/settings.json') | Should -BeFalse -Because $r1.Out
         $r3 = Invoke-Setup (New-Repo 'idem-dry') -Arguments @('-DryRun')
@@ -315,7 +316,7 @@ Describe 'kit-setup — підключення проєкту' {
         @(Get-ChildItem -LiteralPath (Join-Path $repo '.claude') -Force).Count | Should -Be 1 -Because 'тимчасових файлів не лишилось'
     }
 
-    It 'профіль без версії; kit-scan — no-version; -SetVersion пише лише v8storagekit.version, kit.version не чіпає, без локального шару; зламаний профіль — код 3 (тест (5))' {
+    It 'профіль без версії; звіт підключення — no-version; -SetVersion пише лише v8storagekit.version, kit.version не чіпає, без локального шару; зламаний профіль — код 3 (тест (5))' {
         $plugin = (Get-Content -LiteralPath (Join-Path (Split-Path (Split-Path $script:Kit -Parent) -Parent) '.claude-plugin/plugin.json') -Raw | ConvertFrom-Json).version
         $note = 'v8storagekit\.version немає — запише `kit-setup -SetVersion` останнім комітом PR'
         $repo = New-Repo 'ver'
@@ -328,9 +329,8 @@ Describe 'kit-setup — підключення проєкту' {
         $created.Contains('kit') | Should -BeFalse -Because 'новий профіль — без версії'
         $created.Contains('v8storagekit') | Should -BeFalse -Because 'новий профіль — без версії'
         ((Invoke-Setup $repo -Arguments @('-Json', '-NoPermissions')).Out | ConvertFrom-Json).plugin | Should -Be $plugin
-        # kit-scan на тому самому профілі — стан no-version (D6), без кроків від 0.1.0; kit-setup — той самий текст.
-        Push-Location $repo
-        try { $scan = & pwsh -NoProfile -File $script:KitProcess kit-scan -Json 2>&1 | Out-String } finally { Pop-Location }
+        # Звіт підключення на тому самому профілі — стан no-version (D6), без кроків від 0.1.0.
+        $scan = (Invoke-Setup $repo -Arguments @('-Json', '-NoPermissions')).Out
         $kv = ($scan | ConvertFrom-Json).kitVersion
         $kv.status | Should -Be 'no-version' -Because $scan
         $kv.steps | Should -Be 0
@@ -414,5 +414,33 @@ Describe 'kit-setup — підключення проєкту' {
         $r.Out | Should -Match '(?m)^--- /dev/null\r?$'
         $r.Out | Should -Match '(?m)^\+\+\+ b/\.gitignore\r?$'
         $r.Out | Should -Match '(?m)^\+\.agents/out/\r?$'
+    }
+
+    Context 'звіт підключення (колишній kit-scan): застарілі імена й версія' {
+        It 'застарілі імена: збіг у CLAUDE.md названо, а в теці private.dir профілю (змінена) — ні; без застарілого — «немає»' {
+            $repo = New-Repo 'conn-obsolete'
+            New-Item -ItemType Directory -Path (Join-Path $repo 'secret/notes'), (Join-Path $repo '.agents') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $repo 'CLAUDE.md') -Value 'Дивись v8storagekit:finish для здачі.' -Encoding utf8NoBOM
+            Set-Content -LiteralPath (Join-Path $repo 'secret/notes/a.md') -Value 'Дивись v8storagekit:finish тут теж.' -Encoding utf8NoBOM
+            Set-Content -LiteralPath (Join-Path $repo '.agents/kit.profile.json') -Value '{ "private": { "dir": "secret" } }' -Encoding utf8NoBOM
+            $r = Invoke-Setup $repo -Arguments @('-DryRun', '-NoPermissions')
+            $r.Code | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match '(?m)^## Obsolete names \(1\)' -Because $r.Out
+            $r.Out | Should -Match 'CLAUDE\.md:1.*v8storagekit:finish.*v8storagekit:task-finish' -Because $r.Out
+            $r.Out | Should -Not -Match 'secret/notes' -Because 'private.dir профілю не сканується'
+            $clean = Invoke-Setup (New-Repo 'conn-clean') -Arguments @('-DryRun', '-NoPermissions')
+            $clean.Out | Should -Match 'застарілих імен немає' -Because $clean.Out
+        }
+
+        It 'проєкт відстав: -Json дає status behind і непорожній перелік версій з кроками' {
+            $repo = New-Repo 'conn-behind'
+            New-Item -ItemType Directory -Path (Join-Path $repo '.agents') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $repo '.agents/kit.profile.json') -Value '{ "v8storagekit": { "version": "1.6.3" } }' -Encoding utf8NoBOM
+            $r = Invoke-Setup $repo -Arguments @('-Json', '-NoPermissions', '-NoGitignore', '-NoProfile', '-NoWorktreeInclude')
+            $kv = ($r.Out | ConvertFrom-Json).kitVersion
+            $kv.status | Should -Be 'behind' -Because $r.Out
+            @($kv.versions).Count | Should -BeGreaterThan 0
+            $kv.steps | Should -BeGreaterThan 0
+        }
     }
 }

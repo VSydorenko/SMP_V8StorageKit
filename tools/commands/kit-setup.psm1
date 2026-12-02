@@ -56,7 +56,7 @@ $script:ProfileRel = '.agents/kit.profile.json'
 $script:LocalProfileRel = '.agents/kit.profile.local.json'
 $script:IncludeFile = '.worktreeinclude'
 $script:IncludeLines = @('.claude/settings.local.json', '.agents/kit.profile.local.json')
-# Профіль без v8storagekit.version: той самий текст, що стан no-version kit-scan (D6).
+# Профіль без v8storagekit.version: той самий текст, що стан no-version звіту підключення (D6).
 $script:SetVersionNote = 'v8storagekit.version немає — запише `kit-setup -SetVersion` останнім комітом PR'
 $script:DefaultWorktreesRoot = '.worktrees'
 $script:DefaultPrivateDir = '.agents/private'
@@ -89,6 +89,13 @@ kit-setup -SetVersion [-DryRun]
                змінюється: відсутню чи нижчу v8storagekit.version команда називає (оновлення — /v8storagekit:onboarding)
   worktreeinclude  лише в режимі worktree: дописати $($script:IncludeLines -join ', ') до
                $script:IncludeFile (гітігноровані файли, що копіюються в кожен новий worktree)
+  report       звіт підключення (лише читання; колишній kit-scan), після звіту про файли й permissions:
+                 - Kit version: v8storagekit.version проєкту проти версії плагіна; коли проєкт відстав — чеклісти
+                   CHANGELOG.md усіх версій після версії проєкту, найстаріша першою (рядки V1…Vn);
+                 - Obsolete names: застарілі імена з tools/assets/obsolete-names.json (скіли, прибрані команди й
+                   інструменти Уніки) у CLAUDE.md, AGENTS.md, .claude/, .agents/ (без вивід-тек і без private.dir
+                   профілю), .gitignore, .gitattributes: файл:рядок, стара назва, заміна. Права в
+                   .claude/settings*.json — лише у звіті permissions
   -DryRun      надрукувати точний diff кожного файла, нічого не писати
   -Json        вивести результат одним JSON-об'єктом (для агента): файли й звіт permissions
   -NoPermissions  без звіту про $script:SettingsFile (і без розділу permissions у -Json)
@@ -544,7 +551,7 @@ function Get-SetupTodoFields {
 function Get-SetupVersionNote {
     <#
         Примітка про версію наявного профілю: команда його не міняє. Без v8storagekit.version — той самий текст, що стан
-        no-version kit-scan (D6), без кроків від 0.1.0; нижча v8storagekit.version — оновлення скілом onboarding.
+        no-version звіту підключення (D6), без кроків від 0.1.0; нижча v8storagekit.version — оновлення скілом onboarding.
     #>
     param([Parameter(Mandatory)][string]$Root)
     if (Test-KitPluginRepo -Root $Root) { return '' }
@@ -553,7 +560,7 @@ function Get-SetupVersionNote {
     if ($p.Source -eq 'default') { return "; $script:SetVersionNote" }
     $plugin = (Get-KitPluginInfo).Version
     if (-not $p.Version -or (Compare-KitVersion -A $p.Version -B $plugin) -ge 0) { return '' }
-    "; v8storagekit.version $($p.Version) < плагін $plugin — оновлення: /v8storagekit:onboarding (kit-scan покаже кроки)"
+    "; v8storagekit.version $($p.Version) < плагін $plugin — оновлення: /v8storagekit:onboarding (kit-setup -DryRun покаже кроки)"
 }
 
 function Get-SetupProfilePlan {
@@ -686,7 +693,9 @@ function Write-SetupFiles {
             catch {
                 $rest = @(for ($k = $i; $k -lt $staged.Count; $k++) { $staged[$k][2] })
                 $written = if ($done.Count) { $done -join ', ' } else { 'нічого' }
-                throw (New-KitNotChecked "запис перервано на $($s[2]): $(Get-SetupErrorText $_). Уже записано: $written; не записано: $($rest -join ', '). Повторний kit-setup допише решту")
+                $why = (Get-SetupErrorText $_).TrimEnd('.', ' ')
+                $tail = if (Test-Path -LiteralPath $s[1] -PathType Container) { "$($s[2]) — це тека: прибери її вручну, потім повтори kit-setup" } else { 'повторний kit-setup допише решту' }
+                throw (New-KitNotChecked "запис перервано на $($s[2]): $why. Уже записано: $written; не записано: $($rest -join ', '). $tail")
             }
             $done.Add($s[2])
         }
@@ -704,6 +713,207 @@ function Write-SetupFiles {
     }
 }
 
+# ---------- звіт підключення: версія й застарілі імена (лише читання) ----------
+
+$script:MaxFile = 512KB
+$script:TextExt = @('.md', '.json', '.jsonc', '.txt', '.yml', '.yaml', '.toml', '.ps1', '.psm1', '.sh', '.py', '.mjs', '.js')
+
+function Read-ConnText {
+    <# Текст файла; $null, коли великий, бінарний чи не читається. #>
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        $fi = [System.IO.FileInfo]::new($Path)
+        if (-not $fi.Exists -or $fi.Length -gt $script:MaxFile) { return $null }
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        if ($bytes -contains 0) { return $null }
+        [System.Text.Encoding]::UTF8.GetString($bytes)
+    } catch { $null }
+}
+
+function Get-ConnFiles {
+    <# Файли теки рекурсивно (до Depth рівнів), без node_modules, .git і reparse-точок. #>
+    param([Parameter(Mandatory)][string]$Dir, [int]$Depth = 6, [string[]]$SkipDirs = @())
+    if ($Depth -lt 0 -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return }
+    $entries = try { [System.IO.DirectoryInfo]::new($Dir).GetFileSystemInfos() } catch { @() }
+    foreach ($e in ($entries | Sort-Object Name)) {
+        if ($e.Name -in @('node_modules', '.git')) { continue }
+        if ($e.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }
+        if ($e -is [System.IO.DirectoryInfo]) {
+            if ($SkipDirs -contains $e.Name) { continue }
+            Get-ConnFiles -Dir $e.FullName -Depth ($Depth - 1) -SkipDirs $SkipDirs
+        } else { $e.FullName }
+    }
+}
+
+function Get-ConnRel {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Path)
+    [System.IO.Path]::GetRelativePath($Root, $Path) -replace '\\', '/'
+}
+
+function Get-ConnVersion {
+    param([Parameter(Mandatory)][string]$Root)
+    $info = Get-KitPluginInfo
+    $base = [ordered]@{ plugin = $info.Version; project = $null; source = $null; versions = @(); steps = 0; note = $null }
+    $res = {
+        param($status, $extra)
+        $o = [ordered]@{ status = $status }
+        foreach ($k in $base.Keys) { $o[$k] = $base[$k] }
+        foreach ($k in $extra.Keys) { $o[$k] = $extra[$k] }
+        $o
+    }
+    if ($info.Problems.Count) {
+        return & $res 'changelog-broken' @{ note = "CHANGELOG.md плагіна: $((@($info.Problems | ForEach-Object { "рядок $($_.Line): $($_.What)" })) -join '; ')" }
+    }
+    if (Test-KitPluginRepo -Root $Root) { return & $res 'kit-repo' @{} }
+    $p = Get-KitProjectVersion -Root $Root
+    $x = @{ project = $p.Version; source = $p.Source }
+    if ($p.Source -eq 'invalid') { $x['note'] = $p.Error; return & $res 'invalid' $x }
+    $pending = {
+        param($from)
+        $versions = @(Get-KitPendingEntries -Entries $info.Entries -From $from -To $info.Version | ForEach-Object {
+                [ordered]@{ version = $_.Version; date = $_.Date; changes = @($_.Changes); steps = @($_.Steps); noAction = [bool]$_.NoAction }
+            })
+        $x['versions'] = $versions
+        $x['steps'] = [int](($versions | ForEach-Object { $_.steps.Count } | Measure-Object -Sum).Sum)
+    }
+    # Проєкт, підключений раніше: у маніфесті є kitVersion, а профілю чи v8storagekit.version у ньому немає
+    # (профіль з v8storagekit.version має пріоритет над маніфестом). Читається рядком, без YAML-модуля (ADR-0002).
+    $m = if ($p.Source -in 'none', 'default') { Get-KitManifestVersion -Root $Root } else { $null }
+    if ($m -and $m.Present) {
+        $x['source'] = 'manifest'; $x['hasProfile'] = ($p.Source -eq 'default'); $x['project'] = $m.Value
+        if (-not (ConvertTo-KitVersion $m.Value)) {
+            $x['project'] = $null
+            $x['note'] = "kitVersion `"$($m.Value)`" у v8storagekit.yaml не є x.y.z"
+            return & $res 'invalid' $x
+        }
+        if ((Compare-KitVersion -A $m.Value -B $info.Version) -lt 0) { & $pending $m.Value }
+        return & $res 'connected-before' $x
+    }
+    switch ($p.Source) {
+        'none' { return & $res 'no-profile' $x }
+        'default' { $x['project'] = $null; return & $res 'no-version' $x }
+    }
+    $cmp = Compare-KitVersion -A $p.Version -B $info.Version
+    if ($cmp -eq 0) { return & $res 'current' $x }
+    if ($cmp -gt 0) { return & $res 'ahead' $x }
+    & $pending $p.Version
+    & $res 'behind' $x
+}
+
+
+function Get-ConnVersionLines {
+    param([Parameter(Mandatory)]$V)
+    $head = "проєкт $($V.project)$(if ($V.source -eq 'default') { ' (у профілі немає v8storagekit.version — підключено до появи версій)' }), плагін $($V.plugin)"
+    switch ($V.status) {
+        'kit-repo' { return @("це сам репозиторій плагіна (плагін $($V.plugin)) — версії проєкту немає") }
+        'changelog-broken' { return @($V.note) }
+        'no-profile' { return @("немає .agents/kit.profile.json — перше підключення; $script:SetVersionNote (плагін $($V.plugin))") }
+        'no-version' { return @("$script:SetVersionNote (плагін $($V.plugin)); кроків оновлення від 0.1.0 не перелічено") }
+        'connected-before' {
+            $o = [System.Collections.Generic.List[string]]::new()
+            $o.Add("підключено раніше ($($V.project)), $(if ($V.hasProfile) { 'у профілі немає v8storagekit.version' } else { 'профілю немає' }); плагін $($V.plugin)")
+            $o.Add('- відхилення контуру від поточних правил: `kit check -RepoRoot .`')
+            if ($V.versions.Count) {
+                $o.Add("- версій у журналі після $($V.project): $($V.versions.Count), кроків оновлення $($V.steps) — кожен крок є рядком звіту підключення")
+                $n = 0
+                foreach ($e in $V.versions) {
+                    $o.Add(''); $o.Add("### $($e.version) — $($e.date)"); $o.Add('')
+                    if (-not $e.steps.Count) { $o.Add('- дій у проєкті немає') }
+                    foreach ($s in $e.steps) { $n++; $o.Add("- [ ] V$n $s") }
+                }
+                $o.Add('')
+            }
+            $o.Add("- $script:SetVersionNote")
+            return $o.ToArray()
+        }
+        'invalid' { return @("$($V.note) — виправ (версія, до якої проєкт востаннє підключено чи оновлено)") }
+        'current' { return @("$head — up to date") }
+        'ahead' { return @("$head — проєкт новіший за цей плагін: онови плагін (claude plugin update v8storagekit)") }
+    }
+    $out = [System.Collections.Generic.List[string]]::new()
+    $out.Add("${head}: версій $($V.versions.Count), кроків оновлення $($V.steps) — кожен крок є рядком звіту підключення")
+    $n = 0
+    foreach ($e in $V.versions) {
+        $out.Add(''); $out.Add("### $($e.version) — $($e.date)"); $out.Add('')
+        if (-not $e.steps.Count) { $out.Add('- дій у проєкті немає') }
+        foreach ($s in $e.steps) { $n++; $out.Add("- [ ] V$n $s") }
+    }
+    $out.Add('')
+    $out.Add("останній крок того ж PR: kit-setup -SetVersion (запише v8storagekit.version $($V.plugin) у .agents/kit.profile.json; що змінилось — CHANGELOG.md плагіна)")
+    $out.ToArray()
+}
+
+# ---------- Duplicates ----------
+
+function Get-ConnObsolete {
+    <#
+        Застарілі імена з tools/assets/obsolete-names.json (скіли з префіксом v8storagekit: чи /v8storagekit:,
+        виклики, інструменти Уніки) у CLAUDE.md, AGENTS.md, .claude/**, .agents/** (без вивід-тек), .gitignore,
+        .gitattributes. Цілі токени без урахування регістру; голі слова без префікса не збіг. Рядок на збіг в
+        рядку файла: file:line, стара назва, заміна.
+    #>
+    param([Parameter(Mandatory)][string]$Root, $Data)
+    $names = Get-KitObsoleteNames
+    $targets = [System.Collections.Generic.List[object]]::new()
+    foreach ($k in $names.Skills.Keys) {
+        $targets.Add(@{ Old = "v8storagekit:$k"; New = [string]$names.Skills[$k]; Rx = "(?<![\w-])v8storagekit:$([regex]::Escape($k))(?![\w-])" })
+    }
+    foreach ($k in $names.Commands.Keys) {
+        # Шлях зі скісною рискою (tools/kit.ps1) — це старий виклик і з префіксом шляху (`./tools/kit.ps1`, `C:/p/tools/kit.ps1`),
+        # і з `\`: перед ним лише літера, цифра чи дефіс не дозволені. Команда без `/` (kit build) — ціле слово.
+        $esc = [regex]::Escape($k)
+        $rx = if ($k.Contains('/')) { "(?<![\w-])$($esc.Replace('/', '[/\\]'))(?![\w-])" } else { "(?<![\w./-])${esc}(?![\w-])" }
+        $targets.Add(@{ Old = $k; New = [string]$names.Commands[$k]; Rx = $rx })
+    }
+    foreach ($k in $names.UnicaTools) {
+        $targets.Add(@{ Old = $k; New = 'прибрати: інструмента немає в Уніці 0.16'; Rx = "(?<![\w])$([regex]::Escape($k))(?![\w])" })
+    }
+    $files = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in (Get-ConnTextFiles -Root $Root -Data $Data)) { $files.Add($f) }
+    foreach ($f in '.gitignore', '.gitattributes') {
+        if (Test-Path -LiteralPath (Join-Path $Root $f) -PathType Leaf) { $files.Add($f) }
+    }
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($rel in $files) {
+        $text = Read-ConnText -Path (Join-Path $Root $rel)
+        if (-not $text) { continue }
+        $n = 0
+        foreach ($line in ($text -split "\r?\n")) {
+            $n++
+            foreach ($t in $targets) {
+                if ([regex]::IsMatch($line, $t.Rx, 'IgnoreCase')) { $rows.Add([ordered]@{ item = "${rel}:$n"; old = $t.Old; replacement = $t.New }) }
+            }
+        }
+    }
+    , $rows.ToArray()
+}
+
+function Get-ConnTextFiles {
+    <#
+        Тексти, де можуть бути застарілі імена: кореневі правила, .claude/**, .agents/** (без вивід-тек і без
+        теки private.dir профілю: вона ігнорується git, це не правила проєкту).
+    #>
+    param([Parameter(Mandatory)][string]$Root, $Data)
+    $private = $script:DefaultPrivateDir
+    try { $v = Get-SetupField $Data 'private.dir'; if ($v) { $private = Resolve-KitInsidePath -Value ([string]$v) -Field 'private.dir' } } catch { }
+    $private = ([string]$private).Replace('\', '/').Trim('/')
+    $files = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in 'CLAUDE.md', 'AGENTS.md', 'CLAUDE.local.md') {
+        if (Test-Path -LiteralPath (Join-Path $Root $f) -PathType Leaf) { $files.Add($f) }
+    }
+    foreach ($d in '.claude', '.agents') {
+        # .claude/worktrees — повні копії репо; .agents/{out,sdd,private,briefs} — вивід і журнали, не правила.
+        foreach ($f in (Get-ConnFiles -Dir (Join-Path $Root $d) -Depth 6 -SkipDirs @('worktrees', 'projects'))) {
+            $rel = Get-ConnRel -Root $Root -Path $f
+            if ($rel -match '^\.agents/(out|sdd|private|briefs)/') { continue }
+            # Права — лише звіт permissions (він розрізняє allow/ask і не чіпає deny); тут вони дали б дубль і шум.
+            if ($rel -in @($script:SettingsFile, $script:LocalSettingsFile)) { continue }
+            if ($private -and $rel.StartsWith("$private/", [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ([System.IO.Path]::GetExtension($rel).ToLowerInvariant() -in $script:TextExt) { $files.Add($rel) }
+        }
+    }
+    , $files.ToArray()
+}
 # ---------- команда ----------
 
 function Invoke-KitKitSetup {
@@ -739,11 +949,15 @@ function Invoke-KitKitSetup {
     if (-not $a.Named['NoWorktreeInclude']) { $plans.Add((Get-SetupWorktreeIncludePlan -Root $root -Mode $mode)) }
 
     $changed = @($plans | Where-Object { $_.After -cne $_.Before })
+    # Звіт підключення (лише читання): версія проєкту проти плагіна й застарілі імена. Читається ДО запису файлів.
+    $version = Get-ConnVersion -Root $root
+    $obsolete = Get-ConnObsolete -Root $root -Data $data
     if (-not $dry -and $changed) { Write-SetupFiles -Plans $changed }
     if ($asJson) {
         $o = [ordered]@{
             root = $root; plugin = $plugin; mode = $mode; dryRun = $dry
             files = @(foreach ($p in $plans) { [ordered]@{ path = $p.Rel; changed = ($p.After -cne $p.Before); note = $p.Note } })
+            kitVersion = $version; obsoleteNames = $obsolete
         }
         if ($report) {
             $o['permissions'] = [ordered]@{
@@ -760,7 +974,17 @@ function Invoke-KitKitSetup {
     foreach ($p in $plans) { Write-KitLine "  $($p.Rel): $($p.Note)" }
     if ($report) { foreach ($l in (Format-SetupPermissionReport $report)) { Write-KitLine $l } }
     if (-not $changed) { Write-KitLine 'нічого міняти у файлах' }
-    Write-KitNext 'kit-scan'
+    Write-KitLine ''
+    Write-KitLine '## Kit version'
+    Write-KitLine ''
+    foreach ($l in (Get-ConnVersionLines -V $version)) { Write-KitLine $l }
+    Write-KitLine ''
+    Write-KitLine "## Obsolete names ($($obsolete.Count))"
+    Write-KitLine ''
+    if ($obsolete.Count) {
+        foreach ($r in $obsolete) { Write-KitLine "- ``$($r.item)``: ``$($r.old)`` → $($r.replacement)" }
+    } else { Write-KitLine '- застарілих імен немає' }
+    if ($dry -and $changed) { Write-KitNext 'kit-setup' }
     return 0
 }
 
