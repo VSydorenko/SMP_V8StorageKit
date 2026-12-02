@@ -5,8 +5,7 @@ Describe 'kit adopt — прев''ю показує ціну заміни' {
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         function script:Invoke-Adopt {
             param([string]$Repo, [string[]]$More = @())
-            $out = & pwsh -NoProfile -File $script:Kit adopt -RepoRoot $Repo @More 2>&1 | Out-String
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
+            Invoke-KitCommand -Kit $script:Kit -Command 'adopt' -Repo $Repo -More $More
         }
         # Репозиторій із дзеркалом: у гілці задачі є файл, якого немає у дзеркалі (робота, яку
         # людина у сховище не взяла), і файл, який у дзеркалі інший.
