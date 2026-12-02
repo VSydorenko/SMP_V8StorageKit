@@ -74,7 +74,7 @@ function Resolve-KitProfileNamespace {
         рівня `v8storagekit.<секція>` заміняє верхню `<секцію>` ЦІЛКОМ, без злиття (інакше `v8storagekit.tests` без
         `levels` пропустив би рівні тестів іншої зони). `v8storagekit.version` — версія проєкту, не секція. Ключі —
         без урахування регістру, як у хештаблиці. Та сама функція — для злитих шарів (Get-KitProfile) і для одного
-        шару (pr.afterMerge з профілю на головній гілці, KitPrGate.psm1).
+        шару (pr.afterMerge з профілю на головній гілці, rust/src/pr_gate.rs).
     #>
     param($Data)
     if (-not ($Data -is [System.Collections.IDictionary])) { return , $Data }

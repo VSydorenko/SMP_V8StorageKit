@@ -89,6 +89,11 @@ const ALLOWED_DYNAMIC: &[(&str, &str, &str)] = &[
         "gh для session-board: програма знайдена в PATH",
     ),
     (
+        "src/pr_gate.rs",
+        "&argv[0]",
+        "pr.afterMerge: argv без shell із проєктного профілю на головній гілці origin (ADR-0017)",
+    ),
+    (
         "src/session_start.rs",
         "std::env::current_exe().map_err(|e|format!(\"шлях kit.exe не визначено: {e}\"))?,",
         "хук старту сесії: дочірній session-check — сам kit.exe (current_exe), не з PATH",

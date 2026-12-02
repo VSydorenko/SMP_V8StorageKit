@@ -30,6 +30,7 @@ pub mod install_hooks;
 pub mod path_safety;
 // Платформа 1С (`1cv8.exe`, DESIGNER): єдине місце запуску; лише операції, які кличуть `verify` і `dump`.
 pub mod platform;
+pub mod pr_gate;
 pub mod proc;
 pub mod profile;
 pub mod repo_path;

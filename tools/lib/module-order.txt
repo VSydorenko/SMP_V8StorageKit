@@ -52,11 +52,8 @@ Runner
 KitCli
 KitProfile
 KitVersion
-GhRun
 KitGit
 KitReviewPack
-WorktreeInclude
 # PathSafety — і в розділі сховища вище, і тут: загальний запобіжник видалення без залежностей
-# (Remove-KitDirectory, #34), потрібний pr-gate scratch; модулів сховища він не тягне.
+# (Remove-KitDirectory, #34), потрібний codex-audit; модулів сховища він не тягне.
 PathSafety
-KitPrGate

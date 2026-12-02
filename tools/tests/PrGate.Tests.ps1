@@ -9,7 +9,8 @@
 Describe 'pr-gate — запобіжники' {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/FakeGh.psm1").Path -Force
-        $script:KitRoot = (Resolve-Path "$PSScriptRoot/../..").Path
+        Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         $script:Bin = New-KitFakeGh -Dir (Join-Path $TestDrive 'fakebin')
         $script:Journal = Join-Path $TestDrive 'gh-calls.log'
         $script:Scenario = Join-Path $TestDrive 'scenario.json'
@@ -67,15 +68,14 @@ Describe 'pr-gate — запобіжники' {
             param([string]$Cwd, [string[]]$Arguments, [object[]]$Rules, [hashtable]$Default)
             Remove-Item -LiteralPath $script:Journal -ErrorAction SilentlyContinue
             $null = Write-KitFakeGhScenario -Path $script:Scenario -Rules $Rules -Default $(if ($Default) { $Default } else { @{} })
-            $err = Join-Path $TestDrive "err-$([guid]::NewGuid()).txt"
             $saved = @{}
             $vars = @{ PATH = "$script:Bin$([System.IO.Path]::PathSeparator)$env:PATH"; FAKE_GH_LOG = $script:Journal; FAKE_GH_SCENARIO = $script:Scenario; XDG_CONFIG_HOME = $script:EmptyConfig } + $script:Git
             foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
-            Push-Location $Cwd
-            try { $out = & pwsh -NoProfile -File (Join-Path $script:KitRoot 'tools/kit.ps1') pr-gate @Arguments 2>$err; $code = $LASTEXITCODE }
-            finally { Pop-Location; foreach ($k in $saved.Keys) { Restore-PgEnv $k $saved[$k] } }
+            # Чорна скринька: bin/kit.exe копії з фальшивим pwsh на початку PATH (запуск pwsh валить виклик).
+            try { $r = Invoke-KitExeProcess -Kit $script:Kit -WorkDir $Cwd -Command 'pr-gate' -Arguments $Arguments }
+            finally { foreach ($k in $saved.Keys) { Restore-PgEnv $k $saved[$k] } }
             [pscustomobject]@{
-                Code = $code; Out = ($out -join "`n"); Err = (Get-Content -LiteralPath $err -Raw -Encoding UTF8)
+                Code = $r.ExitCode; Out = ($r.Out -join "`n"); Err = ($r.Err -join "`n")
                 Calls = @(Get-KitFakeGhCalls -Log $script:Journal)
             }
         }
@@ -112,6 +112,27 @@ Describe 'pr-gate — запобіжники' {
         $ok.Calls | Should -Contain 'pr create --base develop --head feat --title T --fill'
     }
 
+    It 'open -BodyFile: відносний шлях рахується від теки виклику, а не від головного checkout (gh працює в головному)' {
+        $r = New-PgRepo -Name 'bodyfile' -Profile @{ pr = @{ base = 'develop' } }
+        git -C $r.Dir switch -q -c feat
+        [IO.File]::WriteAllText((Join-Path $r.Dir 'body.md'), 'тіло')
+        $rules = @(
+            @{ prefix = @('pr', 'list'); stdout = '[]' }
+            @{ prefix = @('pr', 'create'); stdout = 'https://github.com/acme/app/pull/5' }
+        )
+        $c = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('open', '-Title', 'T', '-BodyFile', 'body.md') -Rules $rules
+        $c.Code | Should -Be 0 -Because $c.Err
+        $create = @($c.Calls | Where-Object { $_ -like 'pr create*' })[0]
+        $create | Should -Match '--body-file ' -Because $create
+        $create | Should -Not -Match '--body-file body\.md( |$)' -Because 'шлях мусить бути абсолютним'
+    }
+
+    It 'land: -MergeableTimeout поза межами — помилка виклику до будь-якого виклику gh, а не паніка' {
+        $r = New-PgRepo -Name 'timeout' -Profile @{ workspace = @{ mode = 'shared' }; pr = @{ mergeMethod = 'squash' } }
+        $c = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('land', '5', '-MergeableTimeout', '1e20') -Rules @(@{ prefix = @('pr', 'view'); stdout = (New-PrJson) })
+        $c.Code | Should -Be 2 -Because "$($c.Out)`n$($c.Err)"
+        @($c.Calls | Where-Object { $_ -like 'pr *' }) | Should -BeNullOrEmpty
+    }
     It 'land: на конфлікті (mergeable=CONFLICTING) — відмова, у журналі gh немає pr merge' {
         $r = New-PgRepo -Name 'conflict' -Profile @{ workspace = @{ mode = 'shared' }; pr = @{ mergeMethod = 'squash' } }
         $rules = @(
@@ -404,5 +425,45 @@ Describe 'pr-gate — запобіжники' {
         $b.Out | Should -Not -Match 'тримає процес'
         Test-Path -LiteralPath $free | Should -BeFalse
         @(git -C $r.Dir branch --list 'issue-9-d') | Should -BeNullOrEmpty
+    }
+
+    It 'land: bin/kit.exe головного checkout — запущений exe: старий відсунуто в bin/kit.old, новий записано, sha256 збігається (#236); контроль: запущений exe не видаляється' {
+        $r = New-PgRepo -Name 'kitexe' -Profile @{ workspace = @{ mode = 'worktree' }; pr = @{ mergeMethod = 'squash' } }
+        $exe = Join-Path $r.Dir 'bin/kit.exe'
+        New-Item -ItemType Directory -Path (Split-Path -Parent $exe) -Force | Out-Null
+        # Справжній виконуваний файл, що працює: Windows дозволяє його перейменувати, але не видалити й не перезаписати.
+        Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32/ping.exe') -Destination $exe
+        $v1 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+        git -C $r.Dir add bin/kit.exe
+        git -C $r.Dir commit -q -m 'kit v1'
+        git -C $r.Dir push -q origin main
+        # «Злитий PR» змінив bin/kit.exe: нове значення вже на origin/main.
+        $other = Join-Path $TestDrive 'kitexe-other'
+        git clone -q $r.Origin $other
+        [System.IO.File]::WriteAllText((Join-Path $other 'bin/kit.exe'), 'v2-binary-new')
+        git -C $other commit -q -am 'kit v2'
+        git -C $other push -q origin main
+        $want = (Get-FileHash -LiteralPath (Join-Path $other 'bin/kit.exe') -Algorithm SHA256).Hash
+        $rules = @(
+            @{ prefix = @('pr', 'view'); after = @('pr', 'merge'); stdout = (New-PrJson @{ state = 'MERGED'; mergeCommit = @{ oid = 'c' * 40 } }) }
+            @{ prefix = @('pr', 'view'); stdout = (New-PrJson) }
+            @{ prefix = @('pr', 'merge') }
+            @{ prefix = @('pr', 'list'); stdout = '[]' }
+            @{ prefix = @('api', 'repos/{owner}/{repo}/git/ref/heads/feat'); stdout = $script:OldSha }
+            @{ prefix = @('api') }
+        )
+        $proc = Start-Process -FilePath $exe -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
+        try {
+            Start-Sleep -Milliseconds 700
+            $proc.HasExited | Should -BeFalse -Because 'контроль: exe мусить працювати'
+            { Remove-Item -LiteralPath $exe -Force -ErrorAction Stop } | Should -Throw -Because 'контроль: запущений exe не видаляється, інакше тест нічого не доводить'
+            $c = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('land', '5') -Rules $rules
+        } finally { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+        $c.Code | Should -Be 0 -Because "$($c.Out)`n$($c.Err)"
+        (git -C $r.Dir rev-parse HEAD) | Should -Be (git -C $r.Dir rev-parse origin/main)
+        (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash | Should -Be $want
+        (Get-FileHash -LiteralPath (Join-Path $r.Dir 'bin/kit.old') -Algorithm SHA256).Hash | Should -Be $v1
+        $c.Out | Should -Match 'bin/kit\.exe: старий відсунуто в kit\.old'
+        @(git -C $r.Dir status --porcelain --untracked-files=no) | Should -BeNullOrEmpty
     }
 }

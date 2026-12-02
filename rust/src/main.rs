@@ -31,8 +31,8 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, dump, install_hooks, kit_setup, profile, review_pack, runner,
-    sdd, session_board, session_check, supply_marker, unica, verify,
+    adopt, check, cli, config, doc, dump, install_hooks, kit_setup, pr_gate, profile, review_pack,
+    runner, sdd, session_board, session_check, supply_marker, unica, verify,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -88,6 +88,7 @@ fn print_help(root: Option<&Path>) {
     names.push(review_pack::COMMAND.to_string());
     names.push(kit_setup::COMMAND.to_string());
     names.push(sdd::COMMAND.to_string());
+    names.push(pr_gate::COMMAND.to_string());
     names.push(install_hooks::COMMAND.to_string());
     names.push(supply_marker::COMMAND.to_string());
     names.push(verify::COMMAND.to_string());
@@ -917,6 +918,9 @@ fn main() {
     if is_command(&command, kit_setup::COMMAND) {
         exit(kit_setup_command(&tokens[1..]));
     }
+    if is_command(&command, pr_gate::COMMAND) {
+        exit(pr_gate_command(&tokens[1..]));
+    }
     if is_command(&command, sdd::COMMAND) {
         exit(sdd_command(&tokens[1..]));
     }
@@ -961,4 +965,40 @@ fn main() {
     }
     let root = root.unwrap_or_else(|e| fail("kit", &e, 1));
     exit(dispatch(&root, &tokens));
+}
+
+/// `kit pr-gate <крок> …` (ADR-0027 п. 3; межа безпеки ADR-0017).
+fn pr_gate_command(args: &[String]) -> i32 {
+    const NAME: &str = pr_gate::COMMAND;
+    let spec = [
+        ("Base", cli::Kind::Str),
+        ("Title", cli::Kind::Str),
+        ("BodyFile", cli::Kind::Str),
+        ("MergeableTimeout", cli::Kind::Str),
+        ("Draft", cli::Kind::Switch),
+        ("Squash", cli::Kind::Switch),
+        ("Merge", cli::Kind::Switch),
+        ("Resume", cli::Kind::Switch),
+    ];
+    let parsed =
+        cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| process_fail(NAME, &m, 2));
+    if parsed.help {
+        println!("{}", pr_gate::USAGE);
+        return 0;
+    }
+    let switch = |n: &str| matches!(parsed.named.get(n), Some(cli::Value::Switch(true)));
+    let o = pr_gate::Opts {
+        base: text_arg(&parsed, "Base"),
+        title: text_arg(&parsed, "Title"),
+        body_file: text_arg(&parsed, "BodyFile"),
+        mergeable_timeout: text_arg(&parsed, "MergeableTimeout"),
+        draft: switch("Draft"),
+        squash: switch("Squash"),
+        merge: switch("Merge"),
+        resume: switch("Resume"),
+    };
+    match pr_gate::run(&process_cwd(NAME), &parsed.positional, &o) {
+        Ok(code) => code,
+        Err(f) => process_fail(NAME, &f.message, f.code),
+    }
 }

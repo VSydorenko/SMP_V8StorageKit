@@ -245,7 +245,7 @@ fn read_layer(path: &Path) -> Result<Value, ProfileError> {
     }
 }
 
-fn lower_keys(v: Value) -> Value {
+pub fn lower_keys(v: Value) -> Value {
     match v {
         Value::Object(m) => Value::Object(
             m.into_iter()

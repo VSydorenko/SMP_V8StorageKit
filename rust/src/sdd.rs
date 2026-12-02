@@ -140,7 +140,7 @@ pub struct Outcome {
 
 // ---------- шляхи (Windows, як у PowerShell) ----------
 
-fn bs(s: &str) -> String {
+pub(crate) fn bs(s: &str) -> String {
     s.replace('/', "\\")
 }
 
@@ -148,7 +148,7 @@ fn jn(base: &str, rel: &str) -> String {
     format!("{}\\{}", base.trim_end_matches(['\\', '/']), bs(rel))
 }
 
-fn normalize(abs: &str) -> String {
+pub(crate) fn normalize(abs: &str) -> String {
     let b = abs.as_bytes();
     let (root, rest) = if let Some(unc) = abs.strip_prefix("\\\\") {
         let mut it = unc.splitn(3, '\\');
@@ -177,7 +177,7 @@ fn normalize(abs: &str) -> String {
 }
 
 /// `[IO.Path]::GetFullPath(path, base)`.
-fn full_path(path: &str, base: &str) -> String {
+pub(crate) fn full_path(path: &str, base: &str) -> String {
     let p = bs(path);
     let pb = p.as_bytes();
     let abs = if p.starts_with("\\\\") || (pb.len() >= 2 && pb[1] == b':') {
@@ -190,7 +190,7 @@ fn full_path(path: &str, base: &str) -> String {
     normalize(&abs)
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
     if a.is_empty() || b.is_empty() {
         return false;
     }
@@ -260,11 +260,11 @@ fn on_disk_path(path: &str) -> String {
     cur
 }
 
-fn leaf(p: &str) -> &str {
+pub(crate) fn leaf(p: &str) -> &str {
     p.rsplit('\\').next().unwrap_or(p)
 }
 
-fn parent(p: &str) -> &str {
+pub(crate) fn parent(p: &str) -> &str {
     p.rsplit_once('\\').map_or("", |(h, _)| h)
 }
 
