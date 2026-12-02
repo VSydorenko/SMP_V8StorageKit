@@ -699,7 +699,7 @@ git і з ними питає людину; на чистому наборі н�
 
 **Поставка вендора.** Повний `pull` Уніки набору `CONFIGURATION` кладе в `Ext/ParentConfigurations/`
 `.cf` поставки, але стирає позначку `.kit-bin-sha1` разом з каталогом. Позначку пише лише kit —
-командою `supply-marker` (`Invoke-KitSupplyMarker`, `Write-KitSupplyMarker` у `tools/lib/Supply.psm1`):
+командою `supply-marker` (`rust/src/supply_marker.rs`):
 вона нічого не вивантажує й пише позначку, коли `.bin` описує поставку, `.cf` на місці, а позначки
 немає. Докладно — розділ «Поставка вендора основної конфігурації».
 

@@ -385,8 +385,8 @@ function Invoke-KitCommand {
     if ($Command -in @('check', 'session-check') -and (@($More) -notcontains '-RunnerPath')) {
         $cmdArgs.Add('-RunnerPath'); $cmdArgs.Add((Join-Path $PSScriptRoot 'runner/v8-runner.cmd'))
     }
-    if ($Command -in @('check', 'session-check', 'adopt')) {
-        # check, session-check і adopt виконує сам kit.exe: диспетчер їх більше не отримує. Бінарник — із копії Copy-KitTools
+    if ($Command -in @('check', 'session-check', 'adopt', 'install-hooks', 'supply-marker')) {
+        # check, session-check, adopt, install-hooks і supply-marker виконує сам kit.exe: диспетчер їх більше не отримує. Бінарник — із копії Copy-KitTools
         # (bin/kit.exe поруч із tools/), ніколи не `kit` з PATH. Фальшивий pwsh.exe першим у PATH лишає маркер,
         # якщо команда усе ж запустить pwsh: тоді виклик падає, а не мовчки лишається на PowerShell.
         $exe = Get-KitExe -Kit $Kit

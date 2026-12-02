@@ -3,9 +3,8 @@ Describe 'kit supply-marker (колишній режим -MarkerOnly коман�
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
-        function script:Run { param([string]$Repo, [string[]]$More)
-            $out = & pwsh -NoProfile -File $script:Kit supply-marker -RepoRoot $Repo @More 2>&1 | Out-String
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out } }
+        function script:Run { param([string]$Repo, [string[]]$More = @())
+            Invoke-KitCommand -Kit $script:Kit -Command 'supply-marker' -Repo $Repo -More $More }
         $script:StorageWs = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
             @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }
             @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }) } }
