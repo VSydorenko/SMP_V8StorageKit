@@ -1,12 +1,10 @@
 #Requires -Version 7
 # review-pack (оригінал — agent-kit 0.9.1 tests/review-pack.test.mjs): лише запобіжники пакета.
-# Запуск — підпроцесом через обгортку bin/review-pack з копії kit на синтетичному git-репо.
+# Запуск — чорною скринькою через bin/kit.exe з копії kit (фальшивий pwsh у PATH) на синтетичному git-репо.
 Describe 'review-pack — запобіжники діапазону й вливання основної гілки' {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
-        $script:Bash = Get-KitBashPath
-        $script:KitRoot = Split-Path (Split-Path $script:Kit -Parent) -Parent
 
         function script:Invoke-G {
             param([string]$Dir, [string[]]$GitArgs)
@@ -45,15 +43,7 @@ Describe 'review-pack — запобіжники діапазону й влив�
         }
         function script:Invoke-Pack {
             param([string]$Dir, [string[]]$Arguments)
-            $errFile = Join-Path $TestDrive "err-$([guid]::NewGuid()).txt"
-            Push-Location $Dir
-            try { $out = & $script:Bash (Join-Path $script:KitRoot 'bin/review-pack') @Arguments 2>$errFile; $code = $LASTEXITCODE }
-            finally { Pop-Location }
-            [pscustomobject]@{
-                ExitCode = $code
-                Out      = @($out | ForEach-Object { [string]$_ })
-                Err      = @(Get-Content -LiteralPath $errFile -Encoding UTF8 -ErrorAction SilentlyContinue)
-            }
+            Invoke-KitExeProcess -Kit $script:Kit -WorkDir $Dir -Command 'review-pack' -Arguments $Arguments
         }
     }
 

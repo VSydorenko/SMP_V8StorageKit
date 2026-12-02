@@ -3,9 +3,7 @@
 # що експортує Invoke-Kit<Ім'я> -Arguments [string[]] -RepoRoot <шлях> і повертає код виходу (int).
 # Кожна сесія дописує свої рядки разом із модулем і обгортками bin/<ім'я>, bin/<ім'я>.ps1.
 # Рядки з # ігноруються.
-review-pack
 sdd
 kit-setup
-doc
 pr-gate
 codex-audit

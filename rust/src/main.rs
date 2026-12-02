@@ -29,7 +29,10 @@ mod pretool_1c;
 mod session_start;
 mod subagent_start;
 
-use kit::{adopt, check, cli, config, runner, session_board, session_check, unica};
+use kit::{
+    adopt, check, cli, config, doc, profile, review_pack, runner, session_board, session_check,
+    unica,
+};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -80,6 +83,8 @@ fn print_help(root: Option<&Path>) {
     names.push("check".to_string());
     names.push(SESSION_CHECK_COMMAND.to_string());
     names.push(adopt::COMMAND.to_string());
+    names.push(doc::COMMAND.to_string());
+    names.push(review_pack::COMMAND.to_string());
     names.sort();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
@@ -458,6 +463,143 @@ fn adopt_command(args: &[String]) -> i32 {
     adopt::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
 }
 
+/// Помилка команди процесу в контракті `Write-KitError`: перший рядок `<команда>: ERROR <причина>`; для коду 2 — вказівка
+/// `usage: <команда> -Help`, інакше решта тексту (після першого рядка) — підказка.
+fn process_fail(command: &str, message: &str, code: i32) -> ! {
+    let mut lines = message.split('\n').map(|l| l.trim_end_matches('\r'));
+    let first = lines.next().unwrap_or("");
+    let prefix = format!("{command}:");
+    let first = match first.strip_prefix(prefix.as_str()) {
+        Some(rest) => {
+            let rest = rest.trim_start();
+            rest.strip_prefix("ERROR").map_or(rest, str::trim_start)
+        }
+        None => first,
+    };
+    eprintln!("{command}: ERROR {first}");
+    if code == 2 {
+        eprintln!("usage: {command} -Help");
+    } else {
+        let hint = lines.collect::<Vec<_>>().join("\n");
+        if !hint.trim().is_empty() {
+            eprintln!("{}", hint.trim_matches('\n'));
+        }
+    }
+    exit(code)
+}
+
+fn print_lines(lines: &[String]) {
+    let mut stdout = std::io::stdout().lock();
+    for l in lines {
+        let _ = writeln!(stdout, "{l}");
+    }
+    let _ = stdout.flush();
+}
+
+fn text_arg(parsed: &cli::Parsed, name: &str) -> Option<String> {
+    match parsed.named.get(name) {
+        Some(cli::Value::Str(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn process_cwd(name: &str) -> PathBuf {
+    std::env::current_dir()
+        .unwrap_or_else(|e| process_fail(name, &format!("поточна тека не визначена: {e}"), 1))
+}
+
+/// `kit doc <файл> [запит] | find <regex>`: профіль checkout-а → `doc::run`; помилка виклику — код 2.
+fn doc_command(args: &[String]) -> i32 {
+    const NAME: &str = doc::COMMAND;
+    let spec = [
+        ("Level", cli::Kind::Str),
+        ("Depth", cli::Kind::Str),
+        ("In", cli::Kind::Str),
+        ("CaseSensitive", cli::Kind::Switch),
+        ("Max", cli::Kind::Str),
+    ];
+    let parsed =
+        cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| process_fail(NAME, &m, 2));
+    if parsed.help {
+        let topic = parsed.positional.iter().find_map(|t| doc::help_topic(t));
+        println!("{}", topic.unwrap_or(doc::usage()));
+        return 0;
+    }
+    let cwd = process_cwd(NAME);
+    let prof =
+        profile::Profile::load(&cwd).unwrap_or_else(|e| process_fail(NAME, &e.message, e.code));
+    let field = |path: &str| -> Option<Vec<String>> {
+        match prof.value(path) {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::Array(a)) => Some(a.iter().map(profile::ps_string).collect()),
+            Some(v) => Some(vec![profile::ps_string(v)]),
+        }
+    };
+    let fields = doc::Fields {
+        specs: field("docs.specs"),
+        plans: field("docs.plans"),
+        docs: field("docs.docs"),
+    };
+    let opts = doc::Options {
+        level: text_arg(&parsed, "Level").or_else(|| text_arg(&parsed, "Depth")),
+        in_kind: text_arg(&parsed, "In"),
+        case_sensitive: matches!(
+            parsed.named.get("CaseSensitive"),
+            Some(cli::Value::Switch(true))
+        ),
+        max: text_arg(&parsed, "Max"),
+    };
+    let o = doc::run(&parsed.positional, &opts, &prof.root, &fields, &cwd);
+    print_lines(&o.out);
+    if !o.err.is_empty() {
+        let msg = o
+            .err
+            .iter()
+            .filter(|l| !l.starts_with("usage: doc"))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        process_fail(NAME, &msg, o.code);
+    }
+    o.code
+}
+
+/// `kit review-pack <base> [<head>] [-Out f] [-Context n] [-Exclude g]... [-Split кб] [-Branch]`.
+fn review_pack_command(args: &[String]) -> i32 {
+    const NAME: &str = review_pack::COMMAND;
+    let spec = [
+        ("Out", cli::Kind::Str),
+        ("Context", cli::Kind::Str),
+        ("Exclude", cli::Kind::List),
+        ("Split", cli::Kind::Str),
+        ("Branch", cli::Kind::Switch),
+    ];
+    let parsed =
+        cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| process_fail(NAME, &m, 2));
+    if parsed.help {
+        println!("{}", review_pack::USAGE);
+        return 0;
+    }
+    let a = review_pack::Args {
+        positional: parsed.positional.clone(),
+        out: text_arg(&parsed, "Out"),
+        context: text_arg(&parsed, "Context"),
+        exclude: match parsed.named.get("Exclude") {
+            Some(cli::Value::List(l)) => l.clone(),
+            _ => Vec::new(),
+        },
+        split: text_arg(&parsed, "Split"),
+        branch: matches!(parsed.named.get("Branch"), Some(cli::Value::Switch(true))),
+    };
+    match review_pack::run(&process_cwd(NAME), &a) {
+        Ok(lines) => {
+            print_lines(&lines);
+            0
+        }
+        Err(s) => process_fail(NAME, &s.message, s.code),
+    }
+}
+
 fn main() {
     kit::install_panic_hook();
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -539,6 +681,12 @@ fn main() {
     }
     if is_command(&command, adopt::COMMAND) {
         exit(adopt_command(&tokens[1..]));
+    }
+    if is_command(&command, doc::COMMAND) {
+        exit(doc_command(&tokens[1..]));
+    }
+    if is_command(&command, review_pack::COMMAND) {
+        exit(review_pack_command(&tokens[1..]));
     }
     if is_command(&command, "session-board") {
         // Перенесена команда (ADR-0014): вивід і код — як у PowerShell-версії, байти без перетворень.
