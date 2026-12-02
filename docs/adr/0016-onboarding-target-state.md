@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-23
 Decided by: owner
-Spec: docs/superpowers/specs/2026-11-23-onboarding-target-state-design.md §5
+Source: спека «Онбординг: звірка з цільовим станом» (#99) §5 (текст — в історії git)
 
 ## Context
 
