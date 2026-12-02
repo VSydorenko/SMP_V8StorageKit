@@ -1776,7 +1776,8 @@ impl S {
     }
 
     fn looks_like_plan(s: &str, cwd: &str) -> bool {
-        !P::is_task_id(s)
+        !s.is_empty()
+            && !P::is_task_id(s)
             && (s.ends_with(".md")
                 || s.contains('/')
                 || s.contains('\\')

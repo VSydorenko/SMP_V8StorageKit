@@ -168,12 +168,19 @@ impl HeadingRe {
         match self {
             HeadingRe::Default => default_match(text).unwrap_or_default(),
             HeadingRe::Custom(re) => match re.captures(text) {
-                Some(caps) => (1..caps.len())
-                    .filter_map(|g| caps.get(g))
-                    .map(|m| m.as_str())
-                    .filter(|v| is_task_id(v))
-                    .map(str::to_string)
-                    .collect(),
+                Some(caps) => {
+                    // .NET нумерує спершу неіменовані групи, потім іменовані.
+                    let names: Vec<Option<&str>> = re.capture_names().collect();
+                    let order = (1..caps.len())
+                        .filter(|g| names[*g].is_none())
+                        .chain((1..caps.len()).filter(|g| names[*g].is_some()));
+                    order
+                        .filter_map(|g| caps.get(g))
+                        .map(|m| m.as_str())
+                        .filter(|v| is_task_id(v))
+                        .map(str::to_string)
+                        .collect()
+                }
                 None => Vec::new(),
             },
         }
@@ -444,6 +451,15 @@ pub fn brief(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_groups_are_numbered_after_unnamed_like_dotnet() {
+        let re = HeadingRe::new(Some(r"^#+\s+Step\s+(?<a>[0-9]+)-([0-9]+)")).unwrap();
+        assert_eq!(
+            re.ids("## Step 1-3"),
+            vec!["3".to_string(), "1".to_string()]
+        );
+    }
 
     fn ids(s: &str) -> Vec<String> {
         HeadingRe::Default.ids(s)

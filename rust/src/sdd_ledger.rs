@@ -205,7 +205,7 @@ fn run_of(t: &str, ok: impl Fn(u8) -> bool) -> &str {
 fn find_model(meta: &str) -> Option<String> {
     let b = meta.as_bytes();
     for i in 0..b.len() {
-        if meta[i..].starts_with("model ") && prev_free(b, i) {
+        if b[i..].starts_with(b"model ") && prev_free(b, i) {
             let r = run_of(&meta[i + 6..], |c| isw(c) || c == b'.' || c == b'-');
             if !r.is_empty() {
                 return Some(r.to_string());
@@ -378,14 +378,20 @@ pub fn parse_ledger(text: &str) -> Parsed {
     let head = lines
         .first()
         .and_then(|l| l.strip_prefix(LEDGER_HEAD))
-        .map(|h| h.trim().to_string());
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty());
     let mut closed = None;
     let mut rulings: Vec<Ruling> = Vec::new();
     let mut rows: Vec<Row> = Vec::new();
     let mut events: Vec<Win> = Vec::new();
     for (line, l) in lines.iter().enumerate() {
         if let Some(c) = l.strip_prefix("# closed ") {
-            closed = Some(c.trim().to_string());
+            let c = c.trim();
+            closed = if c.is_empty() {
+                None
+            } else {
+                Some(c.to_string())
+            };
         }
         if let Some(m) = WINDOW_ROW.captures(l) {
             events.push(Win {
@@ -681,6 +687,23 @@ pub fn format_ruling(n: &str, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_ascii_metadata_does_not_panic_and_empty_markers_are_ignored() {
+        assert_eq!(
+            find_model("approved архітектор; model opus"),
+            Some("opus".to_string())
+        );
+        assert_eq!(find_model("complete – en dash"), None);
+        let p = parse_ledger(
+            "# SDD ledger — plan: 
+Task 1: complete (commits a..b) готово
+# closed 
+",
+        );
+        assert!(p.head.is_none());
+        assert!(p.closed.is_none());
+    }
 
     const A: &str = "aaaaaaa1";
     const B: &str = "bbbbbbb2";
