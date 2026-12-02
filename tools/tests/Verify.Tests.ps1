@@ -192,6 +192,27 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
         (Get-Ops 'UpdateCfg').Count | Should -Be 0
     }
 
+    It 'платформа відповіла на UpdateCfg: <Case> — зупинка (код 1) і текст зупинки, вивантаження не було' -ForEach @(
+        @{ Case = 'ліцензія (рос.)'; Out = 'Не удалось получить лицензию'; Like = '*Платформа повідомила про проблему з ліцензією*Не удалось получить лицензию*' }
+        @{ Case = 'HASP'; Out = 'Ошибка: HASP-ключ не найден'; Like = '*Платформа повідомила про проблему з ліцензією*HASP-ключ*' }
+        @{ Case = 'база зайнята'; Out = 'Информационная база уже открыта Конфигуратором'; Like = '*зайнята*Закрийте Конфігуратор*Платформа відповіла: Информационная база уже открыта Конфигуратором*' }
+        @{ Case = 'база зайнята (англ.)'; Out = 'Failed to lock the infobase exclusively'; Like = '*зайнята*Закрийте Конфігуратор*Failed to lock the infobase exclusively*' }
+    ) {
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive "mock-stop-$($Case.GetHashCode())") -WithHooks -WithGitattributes -WithGitignore -WithAgentBase
+        $content = New-KitFakeConfigurationXml -Name 'Alpha_SMB'
+        Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
+            -FileName 'Configuration.xml' -Content $content -Trailers @('Storage-Source: Alpha_SMB', 'Storage-Version: 1')
+        $storageDir = Set-VerifyStorageDir -Repo $repo -Name "mock-stop-$($Case.GetHashCode())"
+        Use-VerifyPlatform -Repo $repo -Name "mock-stop-$($Case.GetHashCode())" `
+            -Storages @(New-VerifyStorage $storageDir ([ordered]@{ 'Configuration.xml' = $content })) `
+            -Failures @(@{ op = 'UpdateCfg'; exit = 1; out = $Out })
+        $r = Invoke-V -Repo $repo -More @('-Ref', 'storage/Alpha_SMB')
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -BeLike $Like
+        (Get-Ops 'UpdateCfg').Count | Should -Be 1
+        (Get-Ops 'DumpConfigToFiles').Count | Should -Be 0 -Because 'зупинка до вивантаження'
+    }
+
     It 'основна платформа не вивантажує версію — власний текст verify без порад sync; прив''язки немає й знімати нічого' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'mock-dumpfail') -WithHooks -WithGitattributes -WithGitignore -WithAgentBase
         $content = New-KitFakeConfigurationXml -Name 'Alpha_SMB'
@@ -210,7 +231,7 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
         $r.Output | Should -Not -BeLike '*-SkipVersion*'
         (Get-Ops 'UpdateCfg').Count | Should -Be 1 -Because 'контроль: збій саме на вивантаженні, оновлення пройшло'
         (Get-Ops 'DumpConfigToFiles').Count | Should -Be 1
-        # Прив'язки до сховища verify не робить (ConfigurationStorageNeedsBind = $false); симетрію Bind/Unbind на збої тримає Rust unit-тест.
+        # Прив'язки до сховища verify не робить: kit у сховище не пише (шапка модуля platform).
         (Get-Ops 'Bind').Count | Should -Be 0
         (Get-Ops 'Unbind').Count | Should -Be 0
     }

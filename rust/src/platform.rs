@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Ім'я виконуваного файла платформи в теці `bin` версії (`<корінь><версія>incv8.exe`).
+/// Ім'я виконуваного файла платформи в теці bin версії.
 const EXE_NAME: &str = "1cv8.exe";
 
 /// Службові файли платформи, які дамп лишає в теці: прибираються (`$script:PlatformJunk`).
@@ -316,4 +316,76 @@ pub fn checkout_version(
         let _ = fs::remove_file(target_dir.join(junk));
     }
     Ok(count_files(target_dir)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn license_words_stop_in_any_language_and_case() {
+        for text in [
+            "Не удалось получить лицензию",
+            "Не вдалося отримати ліцензію",
+            "License not found",
+            "Ошибка: HASP-ключ не найден",
+            "ЛИЦЕНЗИЯ",
+            "hasp",
+        ] {
+            let e = assert_no_license_problem(text).unwrap_err();
+            assert!(e.contains("ліцензією") && e.contains(text), "{text}: {e}");
+        }
+        for text in ["Конфигурация обновлена успешно", ""] {
+            assert!(assert_no_license_problem(text).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_busy_pattern_stops_and_clean_text_passes() {
+        for p in BUSY_PATTERNS {
+            for text in [
+                p.to_string(),
+                p.to_uppercase(),
+                format!("перед. {p}. після"),
+            ] {
+                let e = assert_not_busy(&text, "devBase").unwrap_err();
+                assert!(e.starts_with("База 'devBase' зайнята"), "{p}: {e}");
+                assert!(e.ends_with(&format!("Платформа відповіла: {text}")), "{p}");
+            }
+        }
+        for text in ["Неверные или отсутствующие параметры соединения", ""]
+        {
+            assert!(assert_not_busy(text, "devBase").is_ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn quote_in_a_secret_stops_without_echoing_it() {
+        let e = assert_secret_quote_free("pa\"ss", "Пароль бази агента").unwrap_err();
+        assert!(e.starts_with("Пароль бази агента містить подвійну лапку"));
+        assert!(!e.contains("pa\"ss") && !e.contains("pa"));
+        assert!(assert_secret_quote_free("pass", "x").is_ok());
+        assert!(assert_secret_quote_free("", "x").is_ok());
+    }
+
+    #[test]
+    fn missing_extension_is_recognised_in_both_languages_on_one_line_only() {
+        for yes in [
+            "Расширение конфигурации с указанным именем не найдено",
+            "Не вдалося побудувати звіт сховища R:/x :Расширение конфигурации ExtA не найдено",
+            "Розширення конфігурації з вказаним ім'ям не знайдено",
+            "РАСШИРЕНИЕ КОНФИГУРАЦИИ НЕ НАЙДЕНО",
+        ] {
+            assert!(extension_not_found(yes), "{yes}");
+        }
+        for no in [
+            "Ошибка аутентификации в хранилище конфигурации",
+            "Информационная база используется другим пользователем",
+            "Расширение конфигурации\nне найдено",
+            "Розширення\nконфігурації не знайдено",
+            "",
+        ] {
+            assert!(!extension_not_found(no), "{no}");
+        }
+    }
 }

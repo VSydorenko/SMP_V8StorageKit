@@ -87,3 +87,33 @@ fn verify_version_stops_with_the_documented_texts() {
     let e = verify_version(&repo, &sha, "storage/X").unwrap_err();
     assert!(e.contains("не має трейлера Storage-Version"), "{e}");
 }
+
+/// Той самий інваріант на шарі, який кличе команда: `version_for` читає версію за sha, а ім'я `-Ref` бере лише в текст.
+/// Мутація «передати ім'я замість sha» дає версію 2 і валить тест.
+#[test]
+fn version_for_reads_the_pinned_sha_not_the_moved_name() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let tmp = TempDir(
+        std::env::temp_dir().join(format!("kit-verify-core3-{}-{nanos}", std::process::id())),
+    );
+    let repo = tmp.0.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    ok(&repo, &["init", "-q", "-b", "main"]);
+    ok(&repo, &["config", "user.email", "a@b.c"]);
+    ok(&repo, &["config", "user.name", "n"]);
+    commit(&repo, "a.txt", 1);
+    ok(&repo, &["branch", "storage/X"]);
+    let pinned = ok(&repo, &["rev-parse", "main"]);
+    ok(&repo, &["checkout", "-q", "storage/X"]);
+    commit(&repo, "a.txt", 2);
+    ok(&repo, &["checkout", "-q", "main"]);
+    ok(&repo, &["merge", "-q", "--no-edit", "storage/X"]);
+    assert_ne!(ok(&repo, &["rev-parse", "main"]), pinned);
+
+    let v = kit::verify::version_for(&repo, "main", &pinned, "storage/X").unwrap();
+    assert_eq!((v.version, v.newer), (1, vec![2]));
+    assert_eq!(v.commit, pinned);
+}

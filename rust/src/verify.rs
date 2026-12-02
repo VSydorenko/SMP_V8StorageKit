@@ -185,6 +185,24 @@ struct Planned<'a> {
     version: u64,
 }
 
+/// Версія сховища для гілки дзеркала за ЗАФІКСОВАНИМ sha (`-Ref` читається один раз): ім'я `reference` лише для
+/// тексту зупинок — гілка могла зрушити після фіксації, а версія й merge-base мусять лишитись тими самими.
+pub fn version_for(
+    root: &Path,
+    reference: &str,
+    ref_sha: &str,
+    branch: &str,
+) -> Result<VerifyVersion, String> {
+    storage_branch::verify_version(root, ref_sha, branch).map_err(|m| {
+        // Бібліотека називає у текстах sha: префікс лише до тих, що його містять, тобто стосуються -Ref.
+        if m.contains(ref_sha) {
+            format!("-Ref '{reference}' (коміт {ref_sha}): {m}")
+        } else {
+            m
+        }
+    })
+}
+
 pub fn run(ctx: &Context, opts: &Options) -> Result<i32, String> {
     let mut next = NextStep::default();
     let mut align_steps: Vec<AlignStep> = Vec::new();
@@ -271,14 +289,7 @@ fn run_inner(
     let mut plan: Vec<Planned> = Vec::new();
     for src in sources {
         let branch = src.branch.clone().unwrap_or_default();
-        let info = storage_branch::verify_version(&root, &ref_sha, &branch).map_err(|m| {
-            // Бібліотека називає у текстах sha: префікс лише до тих, що його містять, тобто стосуються -Ref.
-            if m.contains(&ref_sha) {
-                format!("-Ref '{reference}' (коміт {ref_sha}): {m}")
-            } else {
-                m
-            }
-        })?;
+        let info = version_for(&root, &reference, &ref_sha, &branch)?;
         let storage = src.storage_path.clone().unwrap_or_default();
         if storage.is_empty() || !Path::new(&storage).exists() {
             return Err(format!(
