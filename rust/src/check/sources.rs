@@ -2,7 +2,7 @@
 // `gitignore` (дерево), далі поставка вендора (`gitignore`, `supply`), `gitignore` vendor (правила й факт),
 // `storage-path`, `storage-branch`, `dump-from`, `config-name`.
 //
-// Стражі за `truth` (план B1, рішення 6): дерево `vendor` і похідного набору (`derived`) гітігноровано й не
+// Стражі за `truth` (#152): дерево `vendor` і похідного набору (`derived`) гітігноровано й не
 // відстежується — гілка `vendor_tree`; решта стражів (`-text`, регістр, `tree_not_ignored`, поставка, ім'я розширення)
 // — лише для дерев, що лежать у git (`storage`, `dump`, `git`).
 

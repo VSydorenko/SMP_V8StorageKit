@@ -76,7 +76,7 @@ Describe 'kit-setup — підключення проєкту' {
             $r = Invoke-Setup $repo -Arguments (@($mode) + $script:NoFiles)
             $r.Code | Should -Be 0 -Because $r.Out
             Get-Sha $settings | Should -Be $hash -Because "kit-setup $($mode -join ' ') не пише settings.json"
-            # Широкі правила названо рядками-попередженнями (§5.3, D14).
+            # Широкі правила названо рядками-попередженнями (ADR-0017).
             $r.Out | Should -Match 'Bash\(pr-gate:\*\) ширше за потрібне — дозволяє й майбутні підкоманди pr-gate без рішення; заміни на [^\r\n]*Bash\(pr-gate open:\*\), Bash\(pr-gate ready:\*\), Bash\(pr-gate land:\*\)'
             $r.Out | Should -Match 'Bash\(git branch:\*\) ширше за потрібне — пропускає й git branch -D/-f[^\r\n]*заміни на Bash\(git branch --list:\*\), Bash\(git branch --show-current\)'
             # PowerShell-форма: вузької заміни шаблон не має — порада не обіцяє PowerShell(git branch --list:*).
@@ -87,7 +87,7 @@ Describe 'kit-setup — підключення проєкту' {
         Test-Path -LiteralPath (Join-Path $repo '.gitignore') | Should -BeFalse
     }
 
-    Context 'звіт про settings.json (тест (3), фікстура плану §6; репозиторій без ознак 1С)' {
+    Context 'звіт про settings.json (репозиторій без ознак 1С)' {
         BeforeAll {
             $script:Obsolete = @{
                 Allow = 'mcp__plugin_unica_unica__unica_project_map'

@@ -8,8 +8,8 @@
   власником). Попередні фази — ADR-0014, ADR-0021.
 - **Перетин із блоком D (#115, `smp-v8storagekit-05`, іде зараз):** D змінює `tools/lib/KitDoc.psm1` (`doc anchors`,
   `doc refs`, `doc history`) і `tools/commands/kit-scan.psm1` (розділ `Decisions outside ADR`), онбординг і
-  `close-block`. Спека фази 4 описує стан **після** D: план D — `docs/superpowers/plans/2026-11-27-block-d-process.md`
-  на гілці `issue-115-block-d-process` (рішення 1–11). Код `doc` і `kit-scan` — лише після злиття D.
+  `close-block`. Спека фази 4 описує стан **після** D: D злито (2.0.13) — цільова поведінка `doc` і `kit-scan` —
+  код `main`, межі, які перенести свідомо, — коментарі в #168 і #169.
 - **Процес цієї ночі:** `pr-gate start 55 rust-phase4` → `v8storagekit:spec` (аудит трьома лінзами) → `v8storagekit:plan`
   → прийняття архітектором. Задачі, що не торкаються `doc`/`kit-scan` і файлів фази 3, можна починати після
   прийняття плану; решта — після злиття D.

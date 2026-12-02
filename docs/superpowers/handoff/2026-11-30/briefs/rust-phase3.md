@@ -10,8 +10,8 @@
   розходженні й відмові (#149, PR #150, `Invoke-KitMirrorPush` у `tools/commands/sync.psm1`); `adopt` без резервної копії,
   коли вміст уже дорівнює дзеркалу (2.0.8). Блок B1 (#152) цієї ночі змінює `tools/lib/Preflight.psm1`,
   `tools/lib/Manifest.psm1`, `tools/commands/provision.psm1`, `tools/commands/supply-marker.psm1` (вимкнене джерело,
-  `truth: derived`, явний `sourceSet` у `provision`) — спека фази 3 описує стан **після** B1 (спека B1 —
-  `docs/superpowers/specs/2026-11-27-workspace-sets-design.md` §5.1, ADR-0022).
+  `truth: derived`, явний `sourceSet` у `provision`) — спека фази 3 описує стан **після** B1 (рішення B1 —
+  ADR-0022).
 - **Процес цієї ночі:** `pr-gate start 54 rust-phase3` → `v8storagekit:spec` (аудит трьома лінзами) → `v8storagekit:plan`
   → прийняття архітектором. Код — лише після злиття B1 у `main` (архітектор повідомить), бо порт переписує файли B1.
   Продуктові питання спеки — архітектору (правило 4 спільних), не блокують решти спеки.

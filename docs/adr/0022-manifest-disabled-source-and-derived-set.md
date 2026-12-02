@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-28
 Decided by: owner
-Spec: docs/superpowers/specs/2026-11-27-workspace-sets-design.md §5.1
+Source: спека «Контур сховища: набори воркспейсу» (#154) §5.1 (текст — в історії git)
 
 ## Context
 

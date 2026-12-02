@@ -118,7 +118,7 @@ Describe 'Manifest.psm1 — схема v8storagekit.yaml' {
         }
     }
 
-    Context 'enabled/reason і truth: derived (спека B1 §5.1.1, інваріант 2)' {
+    Context 'enabled/reason і truth: derived (ADR-0022)' {
         BeforeAll {
             function script:Read-OneSource([string]$Name, [string]$Src) {
                 $p = Write-Yaml $Name @('version: 1', 'product: X', 'workspaces:', '  - path: A', '    sources:', "      a: $Src")

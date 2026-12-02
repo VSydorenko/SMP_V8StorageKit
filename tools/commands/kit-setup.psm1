@@ -374,7 +374,7 @@ function Read-SetupPermFile {
 
 function Get-SetupPermissionReport {
     <#
-        Звіт про .claude/settings.json проєкту відносно шаблону (спека §5.2; рішення власника 2026-11-23: права
+        Звіт про .claude/settings.json проєкту відносно шаблону (ADR-0017; рішення власника 2026-11-23: права
         не автоматизуються). ТІЛЬКИ ЧИТАННЯ: файл не змінюється й не пишеться ніколи — класифікація лише
         називає, що відрізняється; додає людина чи агент за її згодою штатними засобами Claude Code.
         Класи: Missing (правила шаблону, яких немає в тому самому списку проєкту); Held (правила allow шаблону,
@@ -509,7 +509,7 @@ function Get-SetupWorktreeIncludePlan {
 function Get-SetupProfileSkeleton {
     <# Каркас профілю: лише знайдені значення, решта — явні TODO. Повертає Text і Todo. #>
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Mode)
-    # Без v8storagekit.version: поле пише окремий виклик kit-setup -SetVersion останнім комітом PR (§5.2, D7).
+    # Без v8storagekit.version: поле пише окремий виклик kit-setup -SetVersion останнім комітом PR (ADR-0016).
     $profile = [ordered]@{}
     $base = Get-SetupDefaultBranch -Root $Root
     $profile['pr'] = [ordered]@{ base = $(if ($base) { $base } else { 'TODO: головна гілка' }); mergeMethod = 'TODO: squash або merge' }

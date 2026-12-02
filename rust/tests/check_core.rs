@@ -750,7 +750,7 @@ fn unique_keys_is_case_insensitive_and_ignores_the_selection() {
     assert_eq!(r.code, 1);
 }
 
-// План B1, рішення 2: вимкнене джерело `truth: storage` теж займає ключ — гілка storage/<ключ> стане спільною,
+// Вимкнене джерело `truth: storage` теж займає ключ — гілка storage/<ключ> стане спільною,
 // щойно позначку знімуть. Вимкнене джерело іншого `truth` ключа не займає.
 #[test]
 fn unique_keys_counts_a_disabled_storage_source() {
@@ -832,7 +832,7 @@ fn write_project(root: &Path, ws: &str, sets: &[(&str, &str)]) {
     .unwrap();
 }
 
-// План B1, §5.1.3: вимкнене джерело — `[i] source-disabled` із санітизованою причиною і без проби сховища;
+// Вимкнене джерело — `[i] source-disabled` із санітизованою причиною і без проби сховища;
 // його source-set у `v8project.yaml` (ключ і `name:` у різному регістрі) — `error disabled-source-has-set`, код 1, а
 // `source-set-path-missing` для такого набору мовчить (рецепту з sync для нього немає).
 #[test]
@@ -886,7 +886,7 @@ fn disabled_source_is_info_without_probe_and_its_declared_set_is_an_error() {
     assert_eq!(r.code, 1);
 }
 
-// План B1, §5.1.3: `source-set-path-missing` — warn на набір без теки (шлях не існує чи веде на файл) з рецептом за
+// `source-set-path-missing` — warn на набір без теки (шлях не існує чи веде на файл) з рецептом за
 // `truth`; шлях нормалізовано (`./x/../ok` на наявну теку — знахідки немає). Похідний набір заявлений — без
 // `undeclared-source`, незаявлений — з ним.
 #[test]
