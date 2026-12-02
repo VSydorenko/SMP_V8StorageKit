@@ -10,7 +10,7 @@
   uuid      — UUID кореневого об'єкта XML однаковий в усіх редакціях;
   bytes     — файл побайтово однаковий в усіх редакціях; для *.xml — після канонізації платформи (Get-CanonicalXml):
               оголошення xmlns кореня порівнюються лише для вживаних префіксів; невживані ігноруються; ряди сусідніх
-              <v8:Type> — як множина;
+              <v8:Type> — як множина; *.xml, що не є коректним UTF-8, — побайтово;
   function  — текст процедури чи функції <аргумент> побайтово однаковий: коментарі й директиви над
               оголошенням і тіло до КонецПроцедуры/КонецФункции;
   child     — UUID дочірнього елемента (реквізит, ресурс) з іменем <аргумент> однаковий в усіх редакціях;
@@ -64,19 +64,29 @@ function Read-Text([string]$Path) { [System.IO.File]::ReadAllText($Path, $Utf8) 
 #     елементи сортуються, роздільники ряду лишаються з першого входження.
 # Усе інше — побайтово, у тому числі BOM, кінці рядків і порядок решти елементів.
 function Get-CanonicalXml([string]$Text) {
-    $root = [regex]::Match($Text, '<(?![?!])([^>\s/]+)(?:\s+[^>]*)?>')
-    if ($root.Success) {
-        $declRx = '\s+xmlns(?::([\w.-]+))?="([^"]*)"'
-        $decls = [regex]::Matches($root.Value, $declRx)
-        $bare = [regex]::Replace($root.Value, $declRx, '')
+    # Корінь розбирається по атрибутах (ім'я = значення в "…" чи '…'): оголошенням є лише атрибут з ім'ям xmlns чи
+    # xmlns:<p>, а не текст «xmlns:…=» усередині значення іншого атрибута; «>» у значенні не обриває тег.
+    $attrRx = '\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|''([^'']*)'')'
+    # Лише перший тег документа: корінь, який не розібрано, не підміняється вкладеним елементом (там — побайтово).
+    $first = [regex]::Match($Text, '<(?![?!])')
+    $root = [regex]::new('\G<(?![?!])([^>\s/]+)((?:' + $attrRx + ')*)\s*/?>').Match($Text, [Math]::Max(0, $first.Index))
+    if ($first.Success -and $root.Success) {
+        $decls = @([regex]::Matches($root.Groups[2].Value, $attrRx) | Where-Object { $_.Groups[1].Value -match '^xmlns(?::[\w.-]+)?$' })
+        $bare = $root.Value
+        foreach ($d in ($decls | Sort-Object Index -Descending)) {
+            $at = $root.Groups[2].Index - $root.Index + $d.Index
+            $bare = $bare.Remove($at, $d.Length)
+        }
         $rest = $Text.Substring(0, $root.Index) + $bare + $Text.Substring($root.Index + $root.Length)
         $keys = [System.Collections.Generic.List[string]]::new()
         $texts = [System.Collections.Generic.List[string]]::new()
         foreach ($d in $decls) {
-            $p = $d.Groups[1].Value
-            if ($d.Groups[1].Success -and -not [regex]::IsMatch($rest, '(?<![\p{L}\p{N}_.-])' + [regex]::Escape($p) + ':')) { continue }
-            $keys.Add($p)
-            $texts.Add($(if ($d.Groups[1].Success) { " xmlns:$p=`"$($d.Groups[2].Value)`"" } else { " xmlns=`"$($d.Groups[2].Value)`"" }))
+            $name = $d.Groups[1].Value
+            $p = if ($name -eq 'xmlns') { $null } else { $name.Substring(6) }
+            $uri = if ($d.Groups[2].Success) { $d.Groups[2].Value } else { $d.Groups[3].Value }
+            if ($null -ne $p -and -not [regex]::IsMatch($rest, '(?<![\p{L}\p{N}_.-])' + [regex]::Escape($p) + ':')) { continue }
+            $keys.Add($(if ($null -eq $p) { '' } else { $p }))
+            $texts.Add($(if ($null -eq $p) { " xmlns=`"$uri`"" } else { " xmlns:$p=`"$uri`"" }))
         }
         $k = $keys.ToArray(); $t = $texts.ToArray()
         [Array]::Sort($k, $t, [System.StringComparer]::Ordinal)
@@ -100,11 +110,12 @@ function Get-CanonicalXml([string]$Text) {
 }
 
 function Get-FileHashText([string]$Path) {
-    $bytes = if ($Path.EndsWith('.xml', [StringComparison]::OrdinalIgnoreCase)) {
-        # GetString не відкидає BOM (на відміну від ReadAllText): його наявність теж порівнюється.
-        $Utf8.GetBytes((Get-CanonicalXml ($Utf8.GetString([System.IO.File]::ReadAllBytes($Path)))))
-    } else {
-        [System.IO.File]::ReadAllBytes($Path)
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if ($Path.EndsWith('.xml', [StringComparison]::OrdinalIgnoreCase)) {
+        # GetString не відкидає BOM (на відміну від ReadAllText): його наявність теж порівнюється. Файл, що не є
+        # коректним UTF-8, канонізувати нічим — він порівнюється побайтово (однакові байти дають OK, а не DIFF).
+        $text = try { $Utf8.GetString($bytes) } catch [System.Text.DecoderFallbackException] { $null }
+        if ($null -ne $text) { $bytes = $Utf8.GetBytes((Get-CanonicalXml $text)) }
     }
     [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
 }
