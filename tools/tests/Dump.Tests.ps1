@@ -123,7 +123,8 @@ Describe 'kit dump — фальшива платформа: -Apply без реа
             '      Alpha_SMB: { truth: vendor, dump: { from: dev } }') -join "`n"
         $ws = [ordered]@{ 'Alpha_SMB' = @{ Sets = @(@{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }) } }
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'mock-ext') -Workspaces $ws -ManifestText $manifest -OverlayText $script:Overlay -WithHooks
-        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive 'mock-ext-platform')
+        $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive 'mock-ext-platform') -Scenario @{
+            infobases = @(@{ ib = 'C:\bases\demo'; extension = 'Alpha_SMB'; files = @{} }) }
         $ctx = Invoke-KitPreflight -RepoRoot $repo
 
         $null = Invoke-KitDump -Context $ctx -Apply $true -PlatformRoot $script:Platform.PlatformRoot

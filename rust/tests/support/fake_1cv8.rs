@@ -1,7 +1,7 @@
 // Фальшива платформа 1С для тестів контуру сховища (#54, п. 2): програма замість `1cv8.exe`. Відповідає на ті виклики
 // Конфігуратора, які роблять `sync`, `verify`, `dump`, `provision`, за файлом сценарію, який кладе тест. Ціль у `bin/`
 // не потрапляє: `tools/build-kit-exe.ps1` збирає лише `--bin kit`; Pester збирає її `cargo build --bin fake-1cv8`
-// (фікстура `Get-KitFakePlatform`).
+// (фікстура `Initialize-KitFakePlatform`).
 //
 // Усі файли — поруч із exe (тест копіює exe у свою теку, наприклад `<TestDrive>\1cv8\8.3.27.9999\bin\1cv8.exe`):
 //  scenario.json — сценарій (нема файла — порожній сценарій);
@@ -24,6 +24,11 @@
 // Операції: CreateInfobase, Report, Bind, Unbind, UpdateCfg, DumpConfigToFiles, DumpCfg, LoadCfg, LoadConfigFromFiles.
 // Збій спрацьовує, коли збігаються op і кожне задане поле (шляхи — без регістру й кінцевого `\`); перший збіг — його
 // `exit` (типово 1) і `out`. Невідома команда — код 64.
+//
+// DumpConfigToFiles бере файли версії, що стоїть у базі (state.json), а для бази без версії — запис `infobases` (без
+// поля `extension` — будь-яке розширення). Нічого не знайдено — збій, а не порожня тека: порожній дамп задають явним
+// `"files": {}`. Кожна копія exe має власні сценарій і пам'ять: друга платформа (`-DumpPlatform`, LoadCfg →
+// DumpConfigToFiles) потребує в своєму сценарії тих самих `storages`.
 
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -332,14 +337,22 @@ fn run(args: &[String], dir: &Path, scenario: &Value) -> (i32, String, &'static 
                 None => arr(scenario, "infobases")
                     .iter()
                     .find(|b| {
-                        norm(text(b, "ib")) == norm(&ib) && eq_ci(text(b, "extension"), &extension)
+                        norm(text(b, "ib")) == norm(&ib)
+                            && b.get("extension")
+                                .and_then(Value::as_str)
+                                .is_none_or(|e| eq_ci(e, &extension))
                     })
                     .and_then(|b| b.get("files"))
                     .and_then(Value::as_object),
             };
-            match write_files(&target, files) {
-                Ok(()) => ok(),
-                Err(e) => fail(format!("fake-1cv8: вивантаження не записано: {e}")),
+            match files {
+                None => fail(format!(
+                    "fake-1cv8: у сценарії немає файлів вивантаження для бази '{ib}' (розширення '{extension}')"
+                )),
+                Some(files) => match write_files(&target, Some(files)) {
+                    Ok(()) => ok(),
+                    Err(e) => fail(format!("fake-1cv8: вивантаження не записано: {e}")),
+                },
             }
         }
         "DumpCfg" => {

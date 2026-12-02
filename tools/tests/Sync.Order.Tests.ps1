@@ -53,6 +53,7 @@ Describe 'kit sync — порядок джерел клієнтського во
         $out = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -Source 'ExtA' -RunnerPath $script:Runner 6>&1 | Out-String
         $out | Should -BeLike '*base*не синхронізовано*'
         Get-ReportOrder $t.Platform | Should -Be @('ExtA')
+        Assert-OnlyReports $t.Platform
     }
 
     It 'повний прогін воркспейсу — попередження немає' {
@@ -60,6 +61,7 @@ Describe 'kit sync — порядок джерел клієнтського во
         $out = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -RunnerPath $script:Runner 6>&1 | Out-String
         $out | Should -Not -BeLike '*не синхронізовано*'
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>', 'ExtA', 'Доработки') -Because 'контроль: прогін справді дійшов до платформи'
+        Assert-OnlyReports $t.Platform
     }
 
     It '-Source base — попередження немає' {
@@ -67,6 +69,7 @@ Describe 'kit sync — порядок джерел клієнтського во
         $out = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -Source 'base' -RunnerPath $script:Runner 6>&1 | Out-String
         $out | Should -Not -BeLike '*не синхронізовано*'
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>')
+        Assert-OnlyReports $t.Platform
     }
 
     It 'вимкнене джерело без source-set: префлайт Strict не зупиняється, прев''ю обробляє звичайні джерела' {
@@ -79,6 +82,7 @@ Describe 'kit sync — порядок джерел клієнтського во
         @($ctx.DisabledSources.Key) | Should -Be @('Нове')
         $null = Invoke-KitSync -Context $ctx -RunnerPath $script:Runner
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>', 'ExtA', 'Доработки')
+        Assert-OnlyReports $t.Platform
     }
 
     It 'два воркспейси: порядок воркспейсів маніфестний, CONFIGURATION першим у кожному' {
@@ -89,5 +93,6 @@ Describe 'kit sync — порядок джерел клієнтського во
         $t = New-OrderRepo 'two-ws' -Workspaces $ws -StorageKeys @('ExtA', 'base', 'Доработки', 'ExtC', 'base2')
         $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -RunnerPath $script:Runner
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>', 'ExtA', 'Доработки', '<CONFIGURATION>', 'ExtC')
+        Assert-OnlyReports $t.Platform
     }
 }
