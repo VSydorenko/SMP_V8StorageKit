@@ -1,8 +1,9 @@
 // Поставка вендора основної конфігурації на підтримці (еталон — tools/lib/Supply.psm1): ЄДИНЕ оголошення шляху
 // поставки, її стан на цій машині й текст відновлення. У теці `Ext/ParentConfigurations` лежить `<Ім'я>.cf`
 // поставки (поза git: сотні МБ) і позначка `.kit-bin-sha1` (стан машини); `Ext/ParentConfigurations.bin` —
-// ознаки підтримки (замки об'єктів) — лишається в git. Модуль бібліотечний, без друку; нічого не змінює на диску
-// (запис позначки й видалення теки — команди `sync`/`verify`/`adopt`, їхні копії лишаються в PowerShell).
+// ознаки підтримки (замки об'єктів) — лишається в git. Модуль бібліотечний, без друку. На диску змінює лише
+// `clear_tree_except_supply` (стирання дерева `adopt`); запис позначки й видалення теки поставки — команди
+// `sync`/`verify`/`supply-marker`, їхні копії лишаються в PowerShell.
 //
 // Відмінність від PowerShell (ADR-0021 п. 2): збій читання поставки — стан `Unknown` (текст рецепта `unknown`
 // у PowerShell уже був), а не виняток і не «немає».
@@ -167,6 +168,77 @@ pub fn recipe(
     format!(
         "{head}на гілці {main_branch} (HEAD = {main_branch}, дерево чисте) спершу видаліть теку <шлях набору {source_key}>/Ext/ParentConfigurations/ цілою (вона вся поза git; kit нічого не видаляє — видаляє людина чи агент), далі повний pull цього набору: {pull} (спершу так, потім той самий виклик з \"dryRun\":false; Уніка спитає людину про перезапис бази origin — це очікувано) → kit supply-marker -Workspace {workspace} -Source {source_key} -Apply. Після повного pull база, дерево й пам'ять Уніки узгоджені — push force не потрібен. Після pull git status --porcelain -- <шлях набору {source_key}> мусить бути порожнім; непорожній — зупинка й доповідь людині. Без обходу."
     )
+}
+
+/// `Clear-KitTreeExceptSupply` (adopt): стирає вміст дерева джерела, крім теки поставки — у дзеркалі `.cf` немає,
+/// і повне стирання лишило б `.bin` без `.cf`. Межу перевіряє тут же; теки видаляє `path_safety::remove_directory`.
+pub fn clear_tree_except_supply(
+    tree_root: &Path,
+    must_be_under: &Path,
+    repo_root: &Path,
+    owned_root: Option<&Path>,
+) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    crate::path_safety::assert_safe_work_path(
+        tree_root,
+        must_be_under,
+        repo_root,
+        owned_root,
+        "дерево джерела",
+    )?;
+    let err = |p: &Path, e: io::Error| format!("'{}': {e}", p.display());
+    if !tree_root.exists() {
+        return fs::create_dir_all(tree_root).map_err(|e| err(tree_root, e));
+    }
+    let (ext, keep) = RELATIVE_PATH.split_once('/').unwrap_or((RELATIVE_PATH, ""));
+    let remove = |p: &Path| -> Result<(), String> {
+        if p.is_dir() {
+            crate::path_safety::remove_directory(p)
+        } else {
+            remove_file_force(p).map_err(|e| err(p, e))
+        }
+    };
+    for item in fs::read_dir(tree_root).map_err(|e| err(tree_root, e))? {
+        let item = item.map_err(|e| err(tree_root, e))?;
+        let path = item.path();
+        let name = item.file_name().to_string_lossy().into_owned();
+        if path.is_dir() && fold(&name) == fold(ext) {
+            // Останній рубіж «нічого крізь посилання»: у теку Ext функція заходить, тож посилання на ній повело б
+            // видалення дітей у ціль.
+            let meta = fs::symlink_metadata(&path).map_err(|e| err(&path, e))?;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(format!(
+                    "дерево джерела: компонент шляху '{name}' є посиланням (junction чи symlink) — kit нічого не видаляє крізь посилання; приберіть посилання з шляху."
+                ));
+            }
+            for inner in fs::read_dir(&path).map_err(|e| err(&path, e))? {
+                let inner = inner.map_err(|e| err(&path, e))?;
+                let inner_path = inner.path();
+                if inner_path.is_dir() && fold(&inner.file_name().to_string_lossy()) == fold(keep) {
+                    continue;
+                }
+                remove(&inner_path)?;
+            }
+            continue;
+        }
+        remove(&path)?;
+    }
+    Ok(())
+}
+
+/// Видалення файла з ReadOnly (`Remove-Item -Force`).
+// Крейт лише для Windows (build.rs): ReadOnly — атрибут файла, а не біти доступу Unix.
+#[allow(clippy::permissions_set_readonly_false)]
+fn remove_file_force(p: &Path) -> io::Result<()> {
+    match fs::remove_file(p) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let mut perm = fs::symlink_metadata(p)?.permissions();
+            perm.set_readonly(false);
+            fs::set_permissions(p, perm)?;
+            fs::remove_file(p)
+        }
+        r => r,
+    }
 }
 
 /// SHA-1 (FIPS 180-4) — шістнадцяткові малі цифри.

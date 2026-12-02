@@ -347,7 +347,7 @@ mod tests {
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("kit-v8p-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let _ = crate::path_safety::remove_directory(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
     }

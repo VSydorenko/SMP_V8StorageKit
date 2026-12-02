@@ -10,7 +10,8 @@
 // крок. Помилка — перший рядок stderr `<команда>: ERROR …`.
 //
 // Перенесені команди: `session-board` (ADR-0014), `check` (аудит репозиторію без PowerShell),
-// `session-check` (сигнал сховищ без PowerShell). Модулів `.psm1` вони не мають. Хук старту сесії
+// `session-check` (сигнал сховищ без PowerShell), `adopt` (заміна піддерева джерела дзеркалом сховища, ADR-0027 п. 3).
+// Модулів `.psm1` вони не мають. Хук старту сесії
 // кличе `session-check` дочірнім `kit.exe` (current_exe), не диспетчер.
 //
 // Приховані підкоманди (не в довідці й не в переліку команд процесу): `source-fingerprint` — запобіжник
@@ -28,7 +29,7 @@ mod pretool_1c;
 mod session_start;
 mod subagent_start;
 
-use kit::{check, cli, config, runner, session_board, session_check, unica};
+use kit::{adopt, check, cli, config, runner, session_board, session_check, unica};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -78,6 +79,7 @@ fn print_help(root: Option<&Path>) {
     names.push("session-board".to_string());
     names.push("check".to_string());
     names.push(SESSION_CHECK_COMMAND.to_string());
+    names.push(adopt::COMMAND.to_string());
     names.sort();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
@@ -409,6 +411,53 @@ fn session_check_command(args: &[String]) -> i32 {
         .unwrap_or_else(|check::UsageError(m)| fail(NAME, &m, 2))
 }
 
+/// `kit adopt [-RepoRoot p] [-Workspace w] [-Source s] [-Ref r] [-Apply]`: префлайт `Mode::Strict` → `adopt::run`.
+/// Коди: 0 — прийнято чи нічого приймати; 1 — зупинка (`adopt: ERROR …`); 2 — помилка виклику.
+fn adopt_command(args: &[String]) -> i32 {
+    const NAME: &str = adopt::COMMAND;
+    let spec = [
+        ("RepoRoot", cli::Kind::Str),
+        ("Workspace", cli::Kind::Str),
+        ("Source", cli::Kind::Str),
+        ("Ref", cli::Kind::Str),
+        ("Apply", cli::Kind::Switch),
+    ];
+    let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(NAME, &m, 2));
+    if parsed.help {
+        println!(
+            "usage: kit adopt [-Apply] [-Ref <значення>] [-RepoRoot <значення>] [-Source <значення>] [-Workspace <значення>]"
+        );
+        return 0;
+    }
+    if let Some(first) = parsed.positional.first() {
+        fail(
+            NAME,
+            &format!(
+                "позиційний токен '{first}': команди сховища приймають лише -Ім'я значення і -Прапорець (pwsh -File розщеплює -Ім'я:значення на два токени — пиши -Ім'я значення)"
+            ),
+            2,
+        );
+    }
+    let text = |n: &str| match parsed.named.get(n) {
+        Some(cli::Value::Str(s)) => Some(s.clone()),
+        _ => None,
+    };
+    let repo_root = match text("RepoRoot") {
+        Some(r) => PathBuf::from(r),
+        None => std::env::current_dir()
+            .unwrap_or_else(|e| fail(NAME, &format!("поточна тека не визначена: {e}"), 1)),
+    };
+    let ctx = config::preflight(&repo_root, config::Mode::Strict)
+        .unwrap_or_else(|stop| fail(NAME, &stop.message, 1));
+    let opts = adopt::Options {
+        workspace: text("Workspace"),
+        source: text("Source"),
+        reference: text("Ref"),
+        apply: matches!(parsed.named.get("Apply"), Some(cli::Value::Switch(true))),
+    };
+    adopt::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
 fn main() {
     kit::install_panic_hook();
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -487,6 +536,9 @@ fn main() {
     }
     if is_command(&command, SESSION_CHECK_COMMAND) {
         exit(session_check_command(&tokens[1..]));
+    }
+    if is_command(&command, adopt::COMMAND) {
+        exit(adopt_command(&tokens[1..]));
     }
     if is_command(&command, "session-board") {
         // Перенесена команда (ADR-0014): вивід і код — як у PowerShell-версії, байти без перетворень.

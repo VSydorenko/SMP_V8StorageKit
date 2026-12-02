@@ -1,6 +1,8 @@
 // Бібліотечна частина крейта kit: модулі, які перевіряють інтеграційні тести rust/tests/ (тест бінарного
 // крейта не може імпортувати його модулі). Перенесені команди беруть їх звідси.
 
+// `kit adopt`: гілка задачі приймає версію сховища заміною піддерева джерела.
+pub mod adopt;
 // Аудит репозиторію-споживача `kit check`.
 pub mod case_guard;
 pub mod ceiling;
@@ -12,6 +14,8 @@ pub mod config;
 pub mod gh;
 pub mod git;
 pub mod hooks;
+// Безпечний шлях роботи й єдине місце рекурсивного видалення тек (ADR-0023 п. 1).
+pub mod path_safety;
 pub mod proc;
 pub mod profile;
 pub mod repo_path;
@@ -22,6 +26,8 @@ pub mod session_check;
 pub mod session_hook;
 pub mod storage_branch;
 pub mod supply;
+pub mod tree_backup;
+pub mod tree_compare;
 pub mod unica;
 
 /// Хук паніки всього `kit.exe` (ADR-0014, ADR-0021 п. 5): невиловлена паніка друкує сталий текст без payload і місця.

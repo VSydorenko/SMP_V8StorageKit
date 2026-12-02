@@ -936,7 +936,7 @@ mod tests {
 
     fn tmp(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("kit-agb-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let _ = crate::path_safety::remove_directory(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
     }

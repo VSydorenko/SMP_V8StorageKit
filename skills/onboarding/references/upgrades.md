@@ -603,3 +603,8 @@
    watch → `sdd review <N>` після завершення виконавця; resume → повторний `sdd dispatch <N>`; handoff → `sdd status`;
    `log` — **remove**. Збіги знаходить `kit-setup -DryRun`, розділ `Obsolete names`. Збігів немає — нічого робити не треба.
 2. Журнали `.agents/sdd/` зі станами `parked`, `code` читаються далі; міграція не потрібна.
+
+## 2.0.23 → 2.0.24
+
+Команду `adopt` виконує `kit.exe` без PowerShell (ADR-0027 п. 3). Виклик, вивід і коди виходу ті самі. Нічого робити
+не треба.
