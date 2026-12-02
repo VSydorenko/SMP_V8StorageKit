@@ -364,3 +364,89 @@ pub fn origin_gap(root: &Path, branch: &str) -> Result<OriginGap, String> {
     };
     origin_gap_between(root, &local, &origin)
 }
+
+/// Версія сховища, з якою порівнюється `rev` (`Get-KitVerifyVersion`): трейлер `Storage-Version` коміту
+/// `git merge-base <rev> <гілка>`; версії дзеркала після merge-base — окремо («сховище попереду»).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyVersion {
+    pub version: u64,
+    /// Повний sha merge-base.
+    pub commit: String,
+    pub newer: Vec<u64>,
+}
+
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
+}
+
+/// `Get-KitVerifyVersion`. `rev` читається саме так, як його дали: викликач передає sha, зафіксований один раз на
+/// весь прогін, щоб версія й merge-base не зсувались від коміту, що ліг між читаннями. Тексти зупинок — дослівно
+/// з PowerShell-версії.
+pub fn verify_version(root: &Path, rev: &str, branch: &str) -> Result<VerifyVersion, String> {
+    if !branch_exists(root, branch)? {
+        return Err(format!(
+            "Гілки {branch} ще немає — дзеркало не створене. Спершу: kit sync."
+        ));
+    }
+    let probe = format!("{rev}^{{commit}}");
+    let known = git::run(
+        root,
+        &["rev-parse", "--verify", "--quiet", &probe],
+        None,
+        true,
+    )
+    .map_err(|e| e.to_string())?;
+    if known.code != 0 {
+        return Err(format!("Ref '{rev}' не знайдено в репозиторії."));
+    }
+    let mb = git::run(root, &["merge-base", rev, branch], None, true).map_err(|e| e.to_string())?;
+    let base = String::from_utf8_lossy(&mb.stdout).trim().to_string();
+    if mb.code != 0 || base.is_empty() {
+        return Err(format!(
+            "'{rev}' ніколи не зливав {branch} — спільного предка немає. Спершу: kit sync (перше злиття в головну гілку), тоді verify."
+        ));
+    }
+    // Збій git — окрема зупинка: інакше він виглядав би як «коміт не має трейлера».
+    let fmt = "--format=%(trailers:key=Storage-Version,valueonly)";
+    let tr = git::run(root, &["log", "-1", fmt, &base], None, true).map_err(|e| e.to_string())?;
+    if tr.code != 0 {
+        return Err(format!(
+            "git log -1 {} завершився з кодом {} — verify не може прочитати трейлер Storage-Version.",
+            short(&base),
+            tr.code
+        ));
+    }
+    let value = String::from_utf8_lossy(&tr.stdout).trim().to_string();
+    let version = match value.parse::<u64>() {
+        Ok(v) if !value.starts_with('+') => v,
+        _ => {
+            return Err(format!(
+                "Коміт {} (merge-base '{rev}' і {branch}) не має трейлера Storage-Version:. Розбір: kit check.",
+                short(&base)
+            ));
+        }
+    };
+    let range = format!("{base}..{branch}");
+    let nw = git::run(root, &["log", "--reverse", fmt, &range], None, true)
+        .map_err(|e| e.to_string())?;
+    // Без перевірки збій git дав би порожній список → хибний equal, коли сховище насправді попереду.
+    if nw.code != 0 {
+        return Err(format!(
+            "git log {}..{branch} завершився з кодом {} — verify не може визначити, чи є нові версії.",
+            short(&base),
+            nw.code
+        ));
+    }
+    let newer = String::from_utf8_lossy(&nw.stdout)
+        .lines()
+        .filter_map(|l| {
+            let t = l.trim();
+            (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse().ok())?
+        })
+        .collect();
+    Ok(VerifyVersion {
+        version,
+        commit: base,
+        newer,
+    })
+}

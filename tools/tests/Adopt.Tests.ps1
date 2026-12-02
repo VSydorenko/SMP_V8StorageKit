@@ -178,7 +178,7 @@ Describe 'kit adopt — прев''ю показує ціну заміни' {
         # Регресія: CrOnly ігнорувався і в перевірці no-op, і в прев'ю —
         # дерево, що різниться з дзеркалом лише кінцями рядків, виглядало як «вже збігається»,
         # хоча CRLF/LF-розбіжність — підпис зламаної політики тексту (docs/text-policy.md), а
-        # не шум, і verify.psm1 на тому самому дереві доповів би протилежне.
+        # не шум, і verify на тому самому дереві доповів би протилежне.
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'adopt-cronly') -WithHooks -WithGitignore -WithGitattributes
         $src  = Join-Path $repo 'Alpha_SMB/cfe/src'
         Set-Content -LiteralPath (Join-Path $src 'CrOnly.xml') -Value "рядок`r`n" -Encoding UTF8 -NoNewline
