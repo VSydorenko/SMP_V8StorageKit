@@ -112,6 +112,27 @@ Describe 'pr-gate — запобіжники' {
         $ok.Calls | Should -Contain 'pr create --base develop --head feat --title T --fill'
     }
 
+    It 'open -BodyFile: відносний шлях рахується від теки виклику, а не від головного checkout (gh працює в головному)' {
+        $r = New-PgRepo -Name 'bodyfile' -Profile @{ pr = @{ base = 'develop' } }
+        git -C $r.Dir switch -q -c feat
+        [IO.File]::WriteAllText((Join-Path $r.Dir 'body.md'), 'тіло')
+        $rules = @(
+            @{ prefix = @('pr', 'list'); stdout = '[]' }
+            @{ prefix = @('pr', 'create'); stdout = 'https://github.com/acme/app/pull/5' }
+        )
+        $c = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('open', '-Title', 'T', '-BodyFile', 'body.md') -Rules $rules
+        $c.Code | Should -Be 0 -Because $c.Err
+        $create = @($c.Calls | Where-Object { $_ -like 'pr create*' })[0]
+        $create | Should -Match '--body-file ' -Because $create
+        $create | Should -Not -Match '--body-file body\.md( |$)' -Because 'шлях мусить бути абсолютним'
+    }
+
+    It 'land: -MergeableTimeout поза межами — помилка виклику до будь-якого виклику gh, а не паніка' {
+        $r = New-PgRepo -Name 'timeout' -Profile @{ workspace = @{ mode = 'shared' }; pr = @{ mergeMethod = 'squash' } }
+        $c = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('land', '5', '-MergeableTimeout', '1e20') -Rules @(@{ prefix = @('pr', 'view'); stdout = (New-PrJson) })
+        $c.Code | Should -Be 2 -Because "$($c.Out)`n$($c.Err)"
+        @($c.Calls | Where-Object { $_ -like 'pr *' }) | Should -BeNullOrEmpty
+    }
     It 'land: на конфлікті (mergeable=CONFLICTING) — відмова, у журналі gh немає pr merge' {
         $r = New-PgRepo -Name 'conflict' -Profile @{ workspace = @{ mode = 'shared' }; pr = @{ mergeMethod = 'squash' } }
         $rules = @(

@@ -126,7 +126,7 @@ const INCLUDE_FILE: &str = ".worktreeinclude";
 const KIT_EXE: &str = "bin/kit.exe";
 
 /// Параметри команди (іменовані).
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Opts {
     pub base: Option<String>,
     pub title: Option<String>,
@@ -2083,7 +2083,9 @@ fn ff_main(ctx: &Ctx, base_ref: &str) -> Result<Option<String>, Ff> {
     }
     // Merge не записав: рецепт — лише коли розходиться тільки bin/kit.exe.
     let names = non_empty_lines(&pg(&["diff", "--name-only", base_ref], root).out);
-    if names.len() == 1 && names[0] == KIT_EXE {
+    // reset --soft знімає локальні коміти, яких немає в base_ref: без них — лише коли HEAD уже предок base_ref.
+    let ancestor = pg(&["merge-base", "--is-ancestor", "HEAD", base_ref], root).ok;
+    if names.len() == 1 && names[0] == KIT_EXE && ancestor {
         let recipe = (|| -> Result<(), String> {
             pg_get(&["reset", "--soft", base_ref], root).map_err(|f| f.message)?;
             pg_get(&["reset", "-q"], root).map_err(|f| f.message)?;
@@ -2531,8 +2533,8 @@ fn seconds(value: &str) -> R<f64> {
         .trim()
         .parse::<f64>()
         .ok()
-        .filter(|n| n.is_finite() && *n >= 0.0)
-        .ok_or_else(|| usage_err("-MergeableTimeout: потрібне число секунд"))
+        .filter(|n| n.is_finite() && *n >= 0.0 && *n <= 86400.0)
+        .ok_or_else(|| usage_err("-MergeableTimeout: потрібне число секунд (до 86400)"))
 }
 
 fn value<'a>(p: &'a profile::Profile, path: &str) -> Option<&'a Value> {
@@ -2657,7 +2659,16 @@ pub fn run(cwd: &Path, pos: &[String], o: &Opts) -> R<i32> {
     let cwd_s = cwd.to_string_lossy().to_string();
     match step {
         "start" => start(&ctx, arg.unwrap_or(""), extra, o.resume),
-        "open" => open(&ctx, o),
+        "open" => {
+            // gh працює в головному checkout, а відносний -BodyFile задано від теки виклику (worktree задачі).
+            let mut o = o.clone();
+            o.body_file = o
+                .body_file
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|b| sdd::full_path(b, &cwd_s));
+            open(&ctx, &o)
+        }
         "ready" => ready(&ctx, arg),
         "land" => {
             let timeout = match o.mergeable_timeout.as_deref() {
