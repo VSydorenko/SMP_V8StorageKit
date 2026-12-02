@@ -574,7 +574,10 @@ function Set-KitFakeRunnerPlatform {
         тека раннера) з data.selected.designer.path = -V8Path. Без змінної оточення: раннер читає файл з робочої теки.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$WorkspaceDir, [Parameter(Mandatory)][string]$V8Path)
+    param([Parameter(Mandatory)][string]$WorkspaceDir, [Parameter(Mandatory)][string]$V8Path, $Journal)
+    # -Journal <платформа з New-KitFakePlatform>: раннер дописує свої виклики (agent, platforms) у журнал цієї платформи
+    # рядками op = runner:agent / runner:platforms — порядок викликів раннера й платформи видно в одному Get-KitFakePlatformCalls.
+    if ($Journal) { [System.IO.File]::WriteAllText((Join-Path $WorkspaceDir 'fake-runner-journal.txt'), (Join-Path $Journal.Dir 'calls.jsonl')) }
     $version = Split-Path -Leaf (Split-Path -Parent (Split-Path -Parent $V8Path))
     $response = [ordered]@{
         ok = $true; command = 'platforms'
