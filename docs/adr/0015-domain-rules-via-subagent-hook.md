@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-22
 Decided by: owner
-Spec: docs/superpowers/specs/2026-11-20-1c-specificity-design.md §5.1
+Spec: docs/specs/2026-11-20-1c-specificity-design.md §5.1
 
 ## Context
 

@@ -3,8 +3,8 @@
 Status: accepted 2026-11-28
 Decided by: architect
 Supersedes: ADR-0023 п. 2 (лише механізм правила про завантаження; решта п. 2 діє)
-Spec: docs/superpowers/specs/2026-11-28-rust-phase3-storage-design.md §5.1
-Plan: docs/superpowers/plans/2026-11-28-rust-phase3-b1-foundation.md
+Spec: docs/specs/2026-11-28-rust-phase3-storage-design.md §5.1
+Plan: docs/plans/2026-11-28-rust-phase3-b1-foundation.md
 
 ## Context
 

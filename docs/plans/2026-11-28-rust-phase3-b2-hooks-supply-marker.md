@@ -1,7 +1,7 @@
 # План B2 «`install-hooks`, `supply-marker`» — фаза 3 переходу на Rust (#54)
 
 Статус: прийнято архітектором 2026-11-28 (`360439d`). Issue блоку: #158.
-Спека: `docs/superpowers/specs/2026-11-28-rust-phase3-storage-design.md` §3 (рядок B2), §5.0, §5.2, §6; ADR-0014 п. 7,
+Спека: `docs/specs/2026-11-28-rust-phase3-storage-design.md` §3 (рядок B2), §5.0, §5.2, §6; ADR-0014 п. 7,
 ADR-0021 п. 1, ADR-0023.
 Якорі після: злиття B1 (#157; план B1 — PR #174, після злиття — у теці планів).
 Робоча копія: `workspace.mode = worktree`, `.worktrees/54-rust-phase3`, гілка коду від #158 після злиття B1. Спільного
