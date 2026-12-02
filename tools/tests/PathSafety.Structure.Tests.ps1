@@ -19,7 +19,7 @@ Describe 'Запобіжник: кожному Remove-KitDirectory у коді k
                 if (-not $guarded) { "$($f.Name):$($c.Extent.StartLineNumber)" }
             }
         }
-        $calls | Should -BeGreaterThan 10 -Because 'у kit десятки викликів Remove-KitDirectory; нуль означає, що пошук сліпий'
+        $calls | Should -BeGreaterThan 0 -Because 'нуль означає, що пошук сліпий (число живих викликів падає з переносом команд на Rust, #249)'
         @($bad) | Should -HaveCount 0 -Because ("виклики без Assert-SafeWorkPath перед ними: " + ($bad -join ', '))
     }
 
@@ -36,7 +36,7 @@ Describe 'Запобіжник: кожному Remove-KitDirectory у коді k
                 if (-not $has) { "$($f.Name):$($c.Extent.StartLineNumber)" }
             }
         }
-        $calls | Should -BeGreaterThan 10 -Because 'у kit десятки викликів Assert-SafeWorkPath; нуль означає, що пошук сліпий'
+        $calls | Should -BeGreaterThan 0 -Because 'нуль означає, що пошук сліпий (число живих викликів падає з переносом команд на Rust, #249)'
         @($bad) | Should -HaveCount 0 -Because ("виклики Assert-SafeWorkPath без -RepoRoot: " + ($bad -join ', '))
     }
 }
