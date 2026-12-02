@@ -442,7 +442,7 @@ mod tests {
     fn walk_does_not_follow_a_directory_junction_in_objects() {
         use std::process::Command;
         let base = std::env::temp_dir().join(format!("kit-junction-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let _ = crate::path_safety::remove_directory(&base);
         let objects = base.join("objects");
         let outside = base.join("outside");
         fs::create_dir_all(&objects).unwrap();
@@ -455,7 +455,7 @@ mod tests {
             .output()
             .unwrap();
         if !made.status.success() {
-            let _ = fs::remove_dir_all(&base);
+            let _ = crate::path_safety::remove_directory(&base);
             panic!(
                 "mklink /J не спрацював: {}",
                 String::from_utf8_lossy(&made.stdout)
@@ -465,7 +465,7 @@ mod tests {
         let files = walk_dir(&objects, &mut error);
         // Знімаємо junction до видалення, щоб не зачепити цільову теку.
         let _ = fs::remove_dir(objects.join("link"));
-        let _ = fs::remove_dir_all(&base);
+        let _ = crate::path_safety::remove_directory(&base);
         assert!(files.is_empty(), "junction обійдено");
         assert_eq!(error, None);
     }

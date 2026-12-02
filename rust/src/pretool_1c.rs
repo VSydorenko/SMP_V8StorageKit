@@ -103,7 +103,7 @@ mod tests {
 
     fn repo(tag: &str, manifest: bool) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("kit-pretool-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let _ = kit::path_safety::remove_directory(&d);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::create_dir(d.join(".git")).unwrap();
         if manifest {

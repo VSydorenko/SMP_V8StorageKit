@@ -594,3 +594,8 @@
 2. **Виклики команд.** Знайти в `CLAUDE.md`, `AGENTS.md`, скілах і документах проєкту `track status|spec|milestone` —
    **replace** на `gh` за скілом `v8storagekit:track`; `session-cost` — **remove**. Збіги знаходить
    `kit-setup -DryRun`, розділ `Obsolete names`. Згадок немає — нічого робити не треба.
+
+## 2.0.22 → 2.0.23
+
+Команду `adopt` виконує `kit.exe` без PowerShell (ADR-0027 п. 3). Виклик, вивід і коди виходу ті самі. Нічого робити
+не треба.

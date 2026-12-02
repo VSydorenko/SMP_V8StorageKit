@@ -651,54 +651,5 @@ Describe 'kit adopt — основна конфігурація з постав�
     }
 }
 
-Describe 'Remove-KitSupplyFromIndex — страховка: поставка знімається з індексу, файл на диску цілий' {
-    BeforeAll {
-        $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
-        $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
-            ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
-        foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/adopt.psm1").Path -Force
-        function script:New-StagedSupplyRepo {
-            param([string]$Name, [switch]$Merge)
-            $repo = Join-Path $TestDrive $Name
-            New-Item -ItemType Directory -Path $repo -Force | Out-Null
-            git -C $repo init -q -b main 2>&1 | Out-Null
-            git -C $repo config user.email 'a@b.c'; git -C $repo config user.name 'n'
-            Set-Content -LiteralPath (Join-Path $repo 'a.txt') -Value 'a'
-            git -C $repo add -A 2>&1 | Out-Null; git -C $repo commit -q -m init 2>&1 | Out-Null
-            if ($Merge) {
-                git -C $repo checkout -q -b other 2>&1 | Out-Null
-                Set-Content -LiteralPath (Join-Path $repo 'o.txt') -Value 'o'
-                git -C $repo add -A 2>&1 | Out-Null; git -C $repo commit -q -m other 2>&1 | Out-Null
-                git -C $repo checkout -q main 2>&1 | Out-Null
-                git -C $repo merge --no-commit --no-ff -s ours other 2>&1 | Out-Null
-            }
-            $dir = Join-Path $repo 'src/Ext/ParentConfigurations'
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            Set-Content -LiteralPath (Join-Path $dir 'Vendor.cf') -Value 'cf'
-            Set-Content -LiteralPath (Join-Path $repo 'src/Other.xml') -Value 'x'
-            git -C $repo add -A 2>&1 | Out-Null
-            $repo
-        }
-    }
-
-    It '<Case>: знімає .cf з індексу, файл на диску, чужий застейджений файл лишається' -ForEach @(
-        @{ Case = 'без злиття'; Merge = $false }
-        @{ Case = 'у стані злиття (MERGE_HEAD)'; Merge = $true }
-    ) {
-        $repo = if ($Merge) { New-StagedSupplyRepo 'idx-merge' -Merge } else { New-StagedSupplyRepo 'idx-plain' }
-        @(git -C $repo diff --cached --name-only -- 'src/Ext/ParentConfigurations').Count | Should -Be 1 -Because 'передумова: .cf застейджено'
-        $removed = @(InModuleScope adopt -Parameters @{ R = $repo } { Remove-KitSupplyFromIndex -RepoRoot $R -SupplyPath 'src/Ext/ParentConfigurations' 3>$null })
-        $removed | Should -Contain 'src/Ext/ParentConfigurations/Vendor.cf'
-        @(git -C $repo diff --cached --name-only -- 'src/Ext/ParentConfigurations').Count | Should -Be 0
-        Join-Path $repo 'src/Ext/ParentConfigurations/Vendor.cf' | Should -Exist
-        @(git -C $repo diff --cached --name-only -- 'src/Other.xml').Count | Should -Be 1
-        if ($Merge) { (git -C $repo rev-parse -q --verify MERGE_HEAD) | Should -Not -BeNullOrEmpty -Because 'злиття не скасовано' }
-    }
-
-    It 'нічого не застейджено — порожній результат, без змін' {
-        $repo = New-StagedSupplyRepo 'idx-none'
-        git -C $repo reset -q 2>&1 | Out-Null
-        @(InModuleScope adopt -Parameters @{ R = $repo } { Remove-KitSupplyFromIndex -RepoRoot $R -SupplyPath 'src/Ext/ParentConfigurations' }).Count | Should -Be 0
-    }
-}
+# Remove-KitSupplyFromIndex (страховка: поставка знімається з індексу, файл на диску цілий) — Rust-тест
+# rust/tests/adopt_core.rs: функція тепер у крейті, а не в модулі PowerShell.

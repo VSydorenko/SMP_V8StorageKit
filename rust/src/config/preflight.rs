@@ -791,7 +791,7 @@ mod tests {
 
     fn tmp(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("kit-pre-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let _ = crate::path_safety::remove_directory(&d);
         std::fs::create_dir_all(d.join(".git")).unwrap();
         d
     }
@@ -818,7 +818,7 @@ mod tests {
             assert!(e.check.is_none() && e.message.contains("не існує"), "{e:?}");
             let plain = std::env::temp_dir();
             let no_git = tmp("nogit");
-            std::fs::remove_dir_all(no_git.join(".git")).unwrap();
+            crate::path_safety::remove_directory(&no_git.join(".git")).unwrap();
             let e = preflight(&no_git, mode).unwrap_err();
             assert!(
                 e.check.is_none() && e.message.contains("не є коренем git-репозиторію"),

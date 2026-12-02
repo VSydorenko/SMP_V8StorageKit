@@ -33,6 +33,64 @@ pub fn case_collisions(paths: &[String]) -> Vec<Vec<String>> {
     groups
 }
 
+/// `Assert-KitIndexMatchesDisk`: індекс піддерева ≡ файли на диску побайтово за іменем (Ordinal), без службових
+/// файлів і поставки. Ігнорованих з диска не віднімає: викликач додає з `-f`. Розбіжність — `Err` до коміту.
+pub fn assert_index_matches_disk(
+    repo_root: &std::path::Path,
+    repo_path: &str,
+) -> Result<(), String> {
+    use crate::tree_compare::{is_comparable_relative_path, relative_files};
+    let prefix = repo_path
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string();
+    let out = crate::git::run(repo_root, &["ls-files", "-z", "--", &prefix], None, true)
+        .map_err(|e| e.to_string())?;
+    if out.code != 0 {
+        return Err(format!(
+            "git ls-files -- {prefix} завершився з кодом {}: {}",
+            out.code,
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let index: BTreeSet<String> = text
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            p.get(prefix.len()..)
+                .unwrap_or(p)
+                .trim_start_matches('/')
+                .to_string()
+        })
+        .filter(|r| is_comparable_relative_path(r))
+        .collect();
+    let disk: BTreeSet<String> = relative_files(&repo_root.join(&prefix))?
+        .into_iter()
+        .collect();
+    let only_index: Vec<&String> = index.difference(&disk).collect();
+    let only_disk: Vec<&String> = disk.difference(&index).collect();
+    if only_index.is_empty() && only_disk.is_empty() {
+        return Ok(());
+    }
+    let fmt = |list: &[&String]| {
+        let shown: Vec<&str> = list.iter().take(5).map(|s| s.as_str()).collect();
+        let more = if list.len() > 5 {
+            format!(", …і ще {}", list.len() - 5)
+        } else {
+            String::new()
+        };
+        format!("{}{more}", shown.join(", "))
+    };
+    Err(format!(
+        "Індекс '{prefix}' не збігається з деревом на диску після git add — коміт не створено (ймовірна причина — перейменування лише регістром, яке git на Windows не розпізнав). Лише в індексі ({}): {}. Лише на диску ({}): {}.",
+        only_index.len(),
+        fmt(&only_index),
+        only_disk.len(),
+        fmt(&only_disk)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::case_collisions;

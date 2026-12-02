@@ -1068,3 +1068,73 @@ fn environment_reads_are_caught() {
         vec!["застарілий дозвіл оточення: src/unica.rs default_registry".to_string()]
     );
 }
+
+// Третє правило тієї ж схеми — «рекурсивне видалення тек лише в модулі `path_safety`» (ADR-0023 п. 1, ADR-0027
+// п. 5): ідентифікатор `remove_dir_all` (виклик, імпорт, псевдонім) у rust/src/** поза src/path_safety.rs —
+// порушення. Винятків немає: очищення в тестах модулів src/ теж іде через `path_safety::remove_directory`.
+// Межа: обхід через власну рекурсію `remove_dir` + `remove_file` лексичний сканер не бачить — його тримає рев'ю.
+
+const PATH_SAFETY_MODULE: &str = "src/path_safety.rs";
+
+/// Рядки з ідентифікатором `remove_dir_all` у джерелі (коментарі й рядкові літерали не рахуються).
+fn scan_recursive_delete(src: &str) -> Vec<usize> {
+    lex(src)
+        .iter()
+        .filter(|(t, _)| matches!(t, Tok::Ident(s) if s == "remove_dir_all"))
+        .map(|(_, line)| *line)
+        .collect()
+}
+
+#[test]
+fn recursive_delete_only_in_path_safety() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut violations = Vec::new();
+    let mut own_hits = 0;
+    let files = scope_files(root);
+    assert_eq!(
+        files.len(),
+        count_rs(root),
+        "відскановано не всі файли *.rs обсягу"
+    );
+    for (rel, path) in &files {
+        let src = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let hits = scan_recursive_delete(&src);
+        if rel == PATH_SAFETY_MODULE {
+            own_hits += hits.len();
+        } else {
+            violations.extend(hits.iter().map(|l| format!("{rel}:{l} remove_dir_all")));
+        }
+    }
+    assert!(
+        own_hits > 0,
+        "у {PATH_SAFETY_MODULE} немає жодного влучення — сканер сліпий"
+    );
+    assert!(
+        violations.is_empty(),
+        "рекурсивне видалення поза path_safety:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// Контроль, що вміє впасти: форми виклику й імпорту дають влучення; коментар і літерал — ні.
+#[test]
+fn recursive_delete_forms_are_caught() {
+    for (name, src) in [
+        ("виклик", "fn f() { std::fs::remove_dir_all(p); }"),
+        ("імпорт", "use std::fs::remove_dir_all; fn f() {}"),
+        (
+            "псевдонім",
+            "use std::fs::{remove_dir_all as rm}; fn f() {}",
+        ),
+        ("значення", "fn f() { let g = fs::remove_dir_all; }"),
+    ] {
+        assert_eq!(scan_recursive_delete(src).len(), 1, "{name}");
+    }
+    for (name, src) in [
+        ("коментар", "// remove_dir_all\nfn f() {}"),
+        ("літерал", r#"fn f() { let s = "remove_dir_all"; }"#),
+        ("інше ім'я", "fn f() { std::fs::remove_dir(p); }"),
+    ] {
+        assert!(scan_recursive_delete(src).is_empty(), "{name}");
+    }
+}
