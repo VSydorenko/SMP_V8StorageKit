@@ -52,7 +52,6 @@ Runner
 KitCli
 KitProfile
 KitVersion
-KitWait
 Markdown
 KitDoc
 GhRun

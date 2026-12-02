@@ -594,3 +594,12 @@
 2. **Виклики команд.** Знайти в `CLAUDE.md`, `AGENTS.md`, скілах і документах проєкту `track status|spec|milestone` —
    **replace** на `gh` за скілом `v8storagekit:track`; `session-cost` — **remove**. Збіги знаходить
    `kit-setup -DryRun`, розділ `Obsolete names`. Згадок немає — нічого робити не треба.
+
+## 2.0.22 → 2.0.23
+
+Підкоманди watch, resume, handoff, log команди sdd прибрано (ADR-0027 п. 2). У звіт онбордингу:
+
+1. **Виклики.** Знайти в `CLAUDE.md`, `AGENTS.md`, скілах і документах проєкту виклики цих підкоманд — **replace**:
+   watch → `sdd review <N>` після завершення виконавця; resume → повторний `sdd dispatch <N>`; handoff → `sdd status`;
+   `log` — **remove**. Збіги знаходить `kit-setup -DryRun`, розділ `Obsolete names`. Збігів немає — нічого робити не треба.
+2. Журнали `.agents/sdd/` зі станами `parked`, `code` читаються далі; міграція не потрібна.

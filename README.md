@@ -263,7 +263,7 @@ Kit працює лише з форматом Designer. Вихідники в ED
 
 | Команда | Що робить | Головні форми |
 |---|---|---|
-| `sdd` | Журнал виконання плану: вікна задач, раунди, рішення | `init <план>`, `dispatch <N> -Model … -Weight …`, `watch`, `review`, `fix <N> -Note …`, `done`, `ruling`, `status`, `handoff`, `close` |
+| `sdd` | Журнал виконання плану: вікна задач, раунди, рішення | `init <план>`, `dispatch <N> -Model … -Weight …` (повторний — відновлення), `review`, `fix <N> -Note …`, `done`, `ruling`, `status`, `close` |
 | `review-pack` | Пакет для рецензента: лише зміни гілки | `review-pack <base> [<head>]`, `review-pack -Branch` |
 | `doc` | Читання документа частинами, пошук | `doc <файл>`, `doc <файл> §N`, `doc find` |
 | `pr-gate` | Життя PR і worktree | `start <issue> [<slug>]`, `open [-Draft]`, `ready`, `land <pr>`, `cleanup`, `scratch add\|rm` |

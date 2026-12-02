@@ -17,15 +17,8 @@ sdd <підкоманда> [<plan.md>] <задача> …
 Цикл задачі (стан живе в журналі):
   sdd dispatch <N> [-Model m] [-Weight w] [-Note "…"]
                      бриф (якщо немає) + рядок "dispatched" з BASE = HEAD; відкриває вікно;
-                     друкує шлях брифу, шлях звіту і запасний спостерігач
-  sdd resume <N> [-Note "…"]
-                     той самий виконавець продовжує поза fix (відповідь на розвилку, пауза):
-                     відкриває вікно
-  sdd watch <N> [-Round k] [-Timeout с=7200] [-Interval с=5]
-                     чекає "Status: …" ("Status round k: …"), дописаний у звіт задачі ПІСЛЯ
-                     відкриття поточного вікна; OK → друкує статус і git log вікна (вікно НЕ
-                     закриває: контролер комітить задачу між watch і review); TIMEOUT → стан
-                     гілки й звіту
+                     друкує шлях брифу і шлях звіту. Повторний dispatch незавершеної задачі
+                     (пауза, відповідь на розвилку) — відновлення: BASE лишається, відкривається нове вікно
   sdd review <N>     пакет рецензії за вікнами задачі (раунд виправлень — вікна після останньої
                      рецензії) → шлях пакета; рядок "review"; перед цим закриває вікно (HEAD)
   sdd fix <N> [-Note "…"] [-Type patch|redesign] [-ApprovedBy <хто>]
@@ -39,7 +32,7 @@ sdd <підкоманда> [<plan.md>] <задача> …
   sdd ruling <N> "<що> — <чому> — <ціна помилки> — вплив на спеку: <немає|…>"
                      рішення класу A; sdd close їх перелічує
 
-Вікна виконання: dispatch, fix і resume записують HEAD, час і довжину звіту в байтах
+Вікна виконання: dispatch і fix записують HEAD, час і довжину звіту в байтах
 ("Window (task N): open …"); review і done записують HEAD ("… close …"; якщо після вікна вже відкрито
 інше вікно будь-якої задачі, воно закінчується там і явно не закривається). Коміти задачі —
 об'єднання її вікон; коміти між ними (мердж бази, інша задача) задачі не належать. Журнали без
@@ -51,16 +44,12 @@ sdd <підкоманда> [<plan.md>] <задача> …
                        журнал ще в .superpowers/sdd/, лишається там; прив'язує план до цього checkout
   sdd brief <N>        задача N → task-N-brief.md: секція задачі, секції плану з профілю й
                        «Команди» (рівні tests.levels профілю — лише коли вони є)
-  sdd log <N> <стан> [-Commits a..b[,c..d]] [-Model m] [-Review r] [-Round k]
-                      [-Weight trivial|standard|risky] [-Note "…"]   дописує один рядок;
-                       у завершеної задачі додається лише нотатка, стан лишається
   sdd status           задача | стан | вага | модель | коміти | рев'ю | раунди
-  sdd handoff          handoff.md для свіжого контролера: зроблено, у роботі, далі, відкрите
   sdd close            позначає закритим; коміти задач за вікнами; Rulings; раунди redesign;
                        рядок report: для архітектора
                        (повторюваний; після close ruling і status ще знаходять журнал)
 
-Стани: dispatched review fix complete parked blocked needs-context fork skipped (code: старий SDD).
+Стани в журналі: dispatched review fix complete blocked needs-context fork skipped (журнали зі станами code і parked читаються далі).
 Формат журналу — портований SDD 7.0.1 (перший рядок "# SDD ledger — plan: <план>", рядки
 "Task N: …"), тож журнали, початі під SDD, працюють далі.
 Профіль .agents/kit.profile.json:
@@ -75,11 +64,7 @@ stderr "sdd: ERROR …". Код: 0 ок; 1 провал чи відмова; 2 �
 
 # Ліміт раундів — рішення власника; поза ним латки ховають структурну проблему.
 $script:FixLimit = 2
-$script:WatchTimeout = 7200
 $script:LegacyNoted = $false
-# Стан проби watch: проба виконується всередині KitWait, тож бачить лише змінні модуля.
-$script:WatchProbe = $null
-$script:WatchSeen = $null
 
 # Після close блок ще приймають: архітектор повертає правки, і їхні рішення мають лягти в той
 # самий журнал, а Rulings — друкуватись знову.
@@ -87,7 +72,7 @@ $script:AfterClose = @('close', 'ruling', 'status')
 # Скільки позиційних аргументів після (необов'язкового) плану.
 $script:Arity = [System.Collections.Hashtable]::new([System.StringComparer]::Ordinal)
 # Ordinal: назва підкоманди чутлива до регістру (`sdd Status` — невідома команда), як в оригіналі.
-foreach ($pair in @(@('brief', 1), @('log', 2), @('status', 0), @('handoff', 0), @('close', 0), @('dispatch', 1), @('resume', 1), @('watch', 1), @('review', 1), @('fix', 1), @('done', 1), @('ruling', 2))) {
+foreach ($pair in @(@('brief', 1), @('status', 0), @('close', 0), @('dispatch', 1), @('review', 1), @('fix', 1), @('done', 1), @('ruling', 2))) {
     $script:Arity[$pair[0]] = $pair[1]
 }
 
@@ -146,14 +131,6 @@ function Write-SddLegacyNote {
     [Console]::Error.WriteLine('note: стара тека журналів .superpowers/sdd/; нові плани пишуть у .agents/sdd/')
 }
 
-function Read-SddSeconds {
-    param([string]$Value, [string]$Name)
-    $s = 0.0
-    if (-not [double]::TryParse($Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$s) -or -not [double]::IsFinite($s) -or $s -lt 0) {
-        throw (New-KitUsageError "-${Name}: кількість секунд")
-    }
-    $s
-}
 
 function Get-SddOpt {
     param([hashtable]$Opts, [string]$Name)
@@ -287,7 +264,7 @@ function Get-SddAllIds {
 function Get-SddNextFor {
     param($C, $R)
     switch ($R.State) {
-        { $_ -cin 'dispatched', 'fix', 'code' } { return Get-SddCmd $C "watch $($R.N)" }
+        { $_ -cin 'dispatched', 'fix', 'code' } { return Get-SddCmd $C "review $($R.N)" }
         { $_ -cin 'review', 'parked' } { return "$(Get-SddCmd $C "done $($R.N) -Review clean")   (blocker чи major: $(Get-SddCmd $C "fix $($R.N)"))" }
         'fork' { return "$(Get-SddCmd $C "dispatch $($R.N)")   (після відповіді архітектора)" }
         default { return Get-SddCmd $C "dispatch $($R.N)" }
@@ -403,29 +380,11 @@ function Test-SddOptions {
     if ($review -and -not [regex]::IsMatch($review, '^[A-Za-z0-9_-]+\z')) { throw (New-KitUsageError '-Review: одне слово (clean, controller)') }
 }
 
-function Invoke-SddLog {
-    param($C, [string]$N, [string]$State, [hashtable]$Opts)
-    $states = @(Get-KitSddStates)
-    if (-not $State -or $states -cnotcontains $State) { throw (New-KitUsageError "log: стан — один із $($states -join ' ')") }
-    Test-SddOptions $Opts
-    $st = Get-SddState $C
-    $prev = $st.P.Rows[$N]
-    $row = @{ N = $N; State = $State; Commits = (Get-SddOpt $Opts 'Commits'); Model = (Get-SddOpt $Opts 'Model'); Review = (Get-SddOpt $Opts 'Review'); Round = (Get-SddOpt $Opts 'Round'); Weight = (Get-SddOpt $Opts 'Weight'); Type = (Get-SddOpt $Opts 'Type'); Source = (Get-SddOpt $Opts 'Source'); Note = (Get-SddOpt $Opts 'Note') }
-    # Нотатка про вже закриту задачу («minor знято», «parked …») не відкриває її знову: інакше
-    # status показував би parked, і done доводилось би запускати вдруге.
-    if ($prev -and (Test-KitSddDone $prev) -and $State -cne $prev.State) {
-        $note = "$State$(if ($row.Note) { ": $($row.Note)" })"
-        Add-SddRow $st.L (Format-KitSddRow -N $N -State $prev.State -Note $note)
-        Out-Sdd "задача $N вже $($prev.State): нотатку дописано, стан лишається $($prev.State)"
-    } else { Add-SddRow $st.L (Format-KitSddRow @row) }
-    $rows = (Read-SddLedgerFile $st.L).Rows
-    Write-KitNext $(if (Test-KitSddDone $rows[$N]) { Get-SddNextCommand $C $rows } else { Get-SddNextFor $C $rows[$N] })
-}
 
 # ---------- вікна виконання ----------
 
 function Open-SddWindow {
-    <# Відкриває вікно: HEAD, час і довжина звіту в байтах — Status до неї watch уже не бачить. #>
+    <# Відкриває вікно: HEAD, час і довжина звіту в байтах. #>
     param($C, $L, [string]$N, [string]$By)
     $head = Get-SddHead $C.Checkout
     $report = (Get-SddFiles $L $N).Report
@@ -492,120 +451,13 @@ function Invoke-SddDispatch {
     $shownBase = if ($r -and $r.Base) { $r.Base } else { $head }
     Out-Sdd "base $(Get-SddShort $shownBase)$(if (-not $base) { ' (лишено з першого dispatch)' })"
     Out-Sdd "звіт: $($f.Report)  (останній рядок `"Status: …`")"
-    Out-Sdd "запасний варіант: одразу після виклику Agent запусти ОДИН фоновий Bash: $(Get-SddCmd $C "watch $N")"
-    Write-KitNext (Get-SddCmd $C "watch $N")
+    Write-KitNext (Get-SddCmd $C "review $N")
 }
 
-function Invoke-SddResume {
-    <# Implementer продовжує поза fix: без нового вікна watch не відрізнив би свіжий Status від старого, а коміти — від чужих. #>
-    param($C, [string]$N, [hashtable]$Opts)
-    $st = Get-SddState $C
-    $r = $st.P.Rows[$N]
-    if (-not $r) { throw (New-KitRefusal "у задачі $N немає рядка в журналі: спершу $(Get-SddCmd $C "dispatch $N")") }
-    if (Test-KitSddDone $r) { throw (New-KitRefusal "задача $N вже $($r.State): завершену задачу ніколи не відновлюють (sdd status)") }
-    $note = Get-SddOpt $Opts 'Note'
-    # Відкрита задача (розвилка, блок, parked) знову в роботі; fix лишається fix — watch чекає свій раунд.
-    if (Test-KitSddOpen $r) { Add-SddRow $st.L (Format-KitSddRow -N $N -State dispatched -Note $(if ($note) { $note } else { "resume from $($r.State)" })) }
-    elseif ($note) { Add-SddRow $st.L (Format-KitSddRow -N $N -State $r.State -Note $note) }
-    $null = Open-SddWindow $C $st.L $N 'resume'
-    $round = if ($r.State -ceq 'fix') { $r.Rounds } else { 0 }
-    Out-Sdd "звіт: $((Get-SddFiles $st.L $N).Report)  (implementer дописує `"$(if ($round) { "Status round ${round}:" } else { 'Status:' }) …`")"
-    Write-KitNext (Get-SddCmd $C "watch $N")
-}
 
-function Get-SddFreshText {
-    <#
-        Status приймаємо лише з байтів, дописаних після відкриття вікна. Зсув, а не mtime: будь-яка
-        інша правка звіту (нотатка, перезапис того самого рядка) оновлює mtime, і старий Status
-        пройшов би. Файл звіту sdd не чіпає: маркер у ньому зламав би Edit/Write implementer'а
-        («file changed since read»).
-    #>
-    param([byte[]]$Bytes, $Window, [string]$Report)
-    $utf8 = Get-SddUtf8
-    if (-not $Window) { return $utf8.GetString($Bytes) }
-    if ($Bytes.Length -ge $Window.Report) { return $utf8.GetString($Bytes, [int]$Window.Report, $Bytes.Length - [int]$Window.Report) }
-    # Звіт коротший за зсув — його переписали: свіжий лише тоді, коли переписано після відкриття.
-    $at = [datetimeoffset]::MinValue
-    if ($Window.At -and [datetimeoffset]::TryParse($Window.At, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$at) -and
-        ([System.IO.FileInfo]::new($Report)).LastWriteTimeUtc -gt $at.UtcDateTime) { return $utf8.GetString($Bytes) }
-    ''
-}
 
-function Read-SddReportBytes {
-    # Звіт пише implementer: читаємо з FileShare.ReadWrite, інакше відкритий на запис файл не читається.
-    param([string]$Report)
-    $fs = [System.IO.FileStream]::new($Report, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
-    try {
-        $ms = [System.IO.MemoryStream]::new()
-        $fs.CopyTo($ms)
-        , $ms.ToArray()
-    } finally { $fs.Dispose() }
-}
 
-function Invoke-SddWatchProbe {
-    param([double]$RemainingMs)
-    $s = $script:WatchProbe
-    if (-not (Test-Path -LiteralPath $s.Report -PathType Leaf)) { return @{ Done = $null; State = "$($s.Report): немає" } }
-    $text = Get-SddFreshText -Bytes (Read-SddReportBytes $s.Report) -Window $s.Window -Report $s.Report
-    $m = $s.Regex.Match($text)
-    if (-not $m.Success) { return @{ Done = $null; State = "$($s.Report): рядка `"$($s.Label)`" ще немає" } }
-    $s.Found = $m.Value.TrimEnd("`r")
-    @{ Done = 'ok'; State = "$($s.Report): знайдено" }
-}
 
-function Invoke-SddWatch {
-    param($C, [string]$N, [hashtable]$Opts)
-    $st = Get-SddState $C
-    $l = $st.L
-    $r = $st.P.Rows[$N]
-    if (-not $r) { throw (New-KitRefusal "у задачі $N немає рядка в журналі: спершу $(Get-SddCmd $C "dispatch $N")") }
-    $roundOpt = Get-SddOpt $Opts 'Round'
-    if ($Opts.ContainsKey('Round') -and -not [regex]::IsMatch($roundOpt, '^[0-9]+\z')) { throw (New-KitUsageError '-Round: число') }
-    # Без -Round чекаємо поточний раунд із журналу: після `sdd fix` — «Status round k:».
-    $round = if ($Opts.ContainsKey('Round')) { [int]$roundOpt } elseif ($r.State -ceq 'fix') { $r.Rounds } else { 0 }
-    $timeoutSec = if ($Opts.ContainsKey('Timeout')) { Read-SddSeconds (Get-SddOpt $Opts 'Timeout') 'Timeout' } else { [double]$script:WatchTimeout }
-    $intervalSec = if ($Opts.ContainsKey('Interval')) { Read-SddSeconds (Get-SddOpt $Opts 'Interval') 'Interval' } else { 5.0 }
-    $report = (Get-SddFiles $l $N).Report
-    $label = if ($round) { "Status round ${round}:" } else { 'Status:' }
-    # `[^\r\n]*`, а не `.*`: у .NET крапка захоплює \r, а звіт може бути CRLF.
-    $re = [regex]::new('(?m)^' + [regex]::Escape($label) + ' [^\r\n]*')
-    $w = if (@($r.Windows).Count) { @($r.Windows)[-1] } else { $null }
-    $inv = [System.Globalization.CultureInfo]::InvariantCulture
-    $script:WatchProbe = @{ Report = $report; Label = $label; Regex = $re; Window = $w; Found = $null }
-    # Проміжні стани не друкуємо: watch іде у фоні, і три рядки про одне («знайдено», «OK через»,
-    # рядок Status) лише ховали б сам Status.
-    $script:WatchSeen = [System.Collections.Generic.List[string]]::new()
-    $res = Invoke-KitWaitUntil -Probe { param($RemainingMs) Invoke-SddWatchProbe -RemainingMs $RemainingMs } -TimeoutSec $timeoutSec -IntervalSec $intervalSec -Write { param([string]$Line) $script:WatchSeen.Add($Line) }
-    $found = $script:WatchProbe.Found
-    $from = if ($w) { $w.Sha } else { $r.Base }
-    $log = if ($from) {
-        $commits = Invoke-SddTryGit $C.Checkout (@('log', '--oneline', "$from..HEAD") + (Get-SddNotMain $C.Checkout 'HEAD'))
-        "git log --oneline $(Get-SddShort $from)..HEAD:`n$(if ($commits) { $commits } else { '(немає комітів)' })"
-    } else { 'у журналі немає BASE: коміти не перелічено' }
-    if ($res.Code -eq 0) {
-        Out-Sdd "$found  ($($res.Line -creplace '^OK ', ''))"
-        Out-Sdd $log
-        Out-Sdd 'якщо implementer ще не відповів, продовжуй так, ніби відповів; ніколи не диспетчеризуй задачу повторно'
-        Write-KitNext (Get-SddCmd $C "review $N")
-        return
-    }
-    Out-Sdd $res.Line
-    $porcelain = Invoke-SddTryGit $C.Checkout @('status', '--porcelain')
-    $dirty = if ($porcelain) { @($porcelain -split "`n" | Where-Object { $_ }).Count } else { 0 }
-    $branch = Invoke-SddTryGit $C.Checkout @('branch', '--show-current')
-    Out-Sdd "гілка $(if ($branch) { $branch } else { '?' }), HEAD $(Get-SddShort (Invoke-SddTryGit $C.Checkout @('rev-parse', 'HEAD'))), незакомічено: $dirty файл(ів)"
-    Out-Sdd $log
-    if (Test-Path -LiteralPath $report -PathType Leaf) {
-        $bytes = Read-SddReportBytes $report
-        $all = (Get-SddUtf8).GetString($bytes)
-        if ($w -and $re.IsMatch($all) -and -not $re.IsMatch((Get-SddFreshText -Bytes $bytes -Window $w -Report $report))) {
-            Out-Sdd "рядок `"$label`" старший за вікно, відкрите $(if ($w.At) { $w.At } else { Get-SddShort $w.Sha }), ігнорується"
-        }
-        $tail = @($all.TrimEnd() -split "`n" | ForEach-Object { $_.TrimEnd("`r") } | Select-Object -Last 3) -join "`n"
-        Out-Sdd "звіт $(Format-SddKb $bytes.Length), останні рядки:`n$tail"
-    } else { Out-Sdd 'звіт: немає' }
-    throw (New-KitNotChecked "watch: у $report немає рядка `"$label`" за $($timeoutSec.ToString($inv)) с; доповідь архітектору стан вище одним рядком")
-}
 
 function Write-SddPackLines {
     # Те саме, що друкує review-pack: контролер бачить, що саме записано.
@@ -631,7 +483,7 @@ function Invoke-SddReview {
     if (-not $r) { throw (New-KitRefusal "у задачі $N немає рядка в журналі: спершу $(Get-SddCmd $C "dispatch $N")") }
     if (Test-KitSddDone $r) { throw (New-KitRefusal "задача $N вже $($r.State)") }
     if (-not $r.Base -and -not @($r.Windows).Count) { throw (New-KitRefusal "у задачі $N немає BASE у журналі (почато до sdd dispatch): виконай review-pack <BASE> вручну") }
-    # Вікно закриває review (watch цього не робить): контролер комітить задачу між watch і review.
+    # Вікно закриває review: контролер комітить задачу до review.
     # Але запис закриття — після всіх відмов (немає комітів, збій пакета): відмова не змінює журнал.
     # Діапазони тут рахуються за ще відкритим вікном: кінець незакритого вікна — HEAD, як і після закриття.
     $head = Get-SddHead $C.Checkout
@@ -708,7 +560,7 @@ function Invoke-SddFix {
     if ($lastFix -and [regex]::IsMatch([string]$lastFix.Note, '^security:', 'IgnoreCase')) {
         Out-Sdd 'підказка: попередній раунд мав нотатку "security:" — до цього раунду зроби незалежний аудит цієї зони скілом v8storagekit:codex-audit (якщо на машині налаштовано Codex CLI); перевір кожну знахідку й внеси підтверджені в бриф раунду'
     }
-    Write-KitNext (Get-SddCmd $C "watch $N")
+    Write-KitNext (Get-SddCmd $C "review $N")
 }
 
 function Invoke-SddDone {
@@ -793,49 +645,6 @@ function Invoke-SddStatus {
     Out-Sdd $(if ($st.P.Closed) { 'закрито: далі нічого (close-block прибирає журнал разом із блоком)' } else { "next: $(Get-SddNextCommand $C $rows)" })
 }
 
-function Invoke-SddHandoff {
-    param($C)
-    $st = Get-SddState $C
-    $l = $st.L
-    $rows = $st.P.Rows
-    $all = @(Get-SddAllIds $C $rows)
-    $g = { param([string[]]$a) $x = Invoke-SddTryGit $C.Checkout $a; if ($x) { $x } else { '?' } }
-    $line = {
-        param($n)
-        $r = $rows[$n]
-        $extra = if ($r.Commits) { " ($($r.Commits))" } elseif ($r.Base) { " (base $(Get-SddShort $r.Base))" } else { '' }
-        $note = if ($r.Notes.Count) { " — $($r.Notes[$r.Notes.Count - 1])" } else { '' }
-        "- Задача $n`: $($r.State)$extra$note"
-    }
-    $doneIds = @($all | Where-Object { $rows[$_] -and (Test-KitSddDone $rows[$_]) })
-    $open = @($all | Where-Object { $rows[$_] -and (Test-KitSddOpen $rows[$_]) })
-    $doing = @($all | Where-Object { $rows[$_] -and -not (Test-KitSddDone $rows[$_]) -and -not (Test-KitSddOpen $rows[$_]) })
-    $next = @($all | Where-Object { -not $rows[$_] }) | Select-Object -First 1
-    $text = [System.Collections.Generic.List[string]]::new()
-    $text.Add("# Передача — план $($l.Id)")
-    $text.Add('')
-    $text.Add("Checkout $($C.Checkout), гілка $(& $g @('branch', '--show-current')), HEAD $(& $g @('rev-parse', '--short', 'HEAD')). Журнал: $($l.File) — прочитай його перед дією; довіряй йому й git log, а не пам'яті.")
-    $text.Add("Почни з ``sdd init $($l.Id)`` у цьому checkout (прив'яже план), далі ``sdd status``.")
-    $text.Add('')
-    $text.Add("## Зроблено ($($doneIds.Count)/$($all.Count))")
-    if ($doneIds.Count) { foreach ($n in $doneIds) { $text.Add((& $line $n)) } } else { $text.Add('- немає') }
-    $text.Add('')
-    $text.Add('## У роботі')
-    if ($doing.Count) { foreach ($n in $doing) { $text.Add((& $line $n)) } } else { $text.Add('- немає') }
-    $text.Add('')
-    $text.Add('## Відкрите (blocked, needs-context, fork, parked)')
-    if ($open.Count) { foreach ($n in $open) { $text.Add((& $line $n)) } } else { $text.Add('- немає') }
-    $text.Add('')
-    $text.Add('## Далі')
-    $text.Add($(if ($next) { "- Задача ${next}: ``sdd dispatch $next -Model <m> -Weight <w>``" } else { '- не лишилось задач без рядка в журналі' }))
-    $text.Add('')
-    $body = $text -join "`n"
-    $file = Join-Path $l.Dir 'handoff.md'
-    [System.IO.File]::WriteAllText($file, $body, (Get-SddUtf8))
-    $bodySize = (Get-SddUtf8).GetByteCount($body)
-    Out-Sdd "$file  $(Format-SddKb $bodySize): зроблено $($doneIds.Count), у роботі $($doing.Count), відкритих $($open.Count), далі $(if ($next) { $next } else { '—' })"
-    Write-KitNext "надішли $file архітектору"
-}
 
 function Get-SddFileList {
     param([string]$Dir)
@@ -922,13 +731,9 @@ function Invoke-SddCommand {
     $c = New-SddContext -PlanArg $planArg -Command $Cmd -RepoRoot $RepoRoot
     switch -CaseSensitive ($Cmd) {
         'brief' { Invoke-SddBrief $c $n }
-        'log' { Invoke-SddLog $c $n $(if ($Args2.Count -gt 1) { $Args2[1] } else { '' }) $Opts }
         'status' { Invoke-SddStatus $c }
-        'handoff' { Invoke-SddHandoff $c }
         'close' { Invoke-SddClose $c }
         'dispatch' { Invoke-SddDispatch $c $n $Opts }
-        'resume' { Invoke-SddResume $c $n $Opts }
-        'watch' { Invoke-SddWatch $c $n $Opts }
         'review' { Invoke-SddReview $c $n }
         'fix' { Invoke-SddFix $c $n $Opts }
         'done' { Invoke-SddDone $c $n $Opts }
