@@ -9,7 +9,7 @@
 ```markdown
 # <Напрям>: <що будуємо>
 
-Issue: #<N> — статус живе в GitHub (`track`), не в цьому файлі
+Issue: #<N> — статус живе в GitHub (`v8storagekit:track`), не в цьому файлі
 Glossary: <шлях> · ADR: ADR-N, ADR-M · Parent: <оглядова спека, якщо це частина>
 
 ## 1. Goal
