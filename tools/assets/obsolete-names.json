@@ -19,7 +19,7 @@
   "commands": {
     "tools/kit.ps1": "kit",
     "tools/kit-process.ps1": "kit",
-    "kit build": "unica.run з \"op\":\"make\""
+    "kit build": "unica.run: download з бази агента (.cfe/.cf; make — лише .epf/.erf чи без бази агента)"
   },
   "unicaTools": [
     "mcp__plugin_unica_unica__unica_cf_info",
