@@ -136,10 +136,40 @@ Describe 'check-core-identity.ps1 — ідентичність ядра' {
             @{ Case = 'ім''я типу'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns="http://v8.1c.ru/8.3/xcf/logform"'; Version = '2.17'; Types = @('Гамма', 'Альфа') }
             @{ Case = 'видалений v8:Type'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns="http://v8.1c.ru/8.3/xcf/logform"'; Version = '2.17'; Types = @('Альфа') }
             @{ Case = 'змінено URI вживаного префікса'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/other" xmlns="http://v8.1c.ru/8.3/xcf/logform"'; Version = '2.17'; Types = @('Бета', 'Альфа') }
+            @{ Case = 'змінено URI default xmlns'; Ns = 'xmlns:v8="http://v8.1c.ru/8.1/data/core" xmlns="http://v8.1c.ru/8.3/xcf/other"'; Version = '2.17'; Types = @('Бета', 'Альфа') }
         ) {
             $r = Invoke-FormCheck "m-$($Case.GetHashCode())" $Ns $Version $Types
             $r.Diff.Count | Should -Be 1
             $r.ExitCode | Should -Be 1
+        }
+
+        # Оголошенням вважається лише атрибут кореня з ім'ям xmlns чи xmlns:<p>, а не текст «xmlns:…=» у значенні
+        # іншого атрибута: інакше різні значення зникали б разом із «невживаним оголошенням» — хибний OK.
+        It 'текст xmlns у значенні атрибута кореня — зміст, а не оголошення: різне значення — код 1, <Quote>' -ForEach @(
+            @{ Quote = "одинарні лапки"; Fmt = "note='a xmlns:z=`"{0}`" b'" }
+            @{ Quote = "подвійні лапки"; Fmt = "note=`"a xmlns:z='{0}' b`"" }
+        ) {
+            $a = New-Edition "q1-$($Quote.GetHashCode())"; $b = New-Edition "q2-$($Quote.GetHashCode())"
+            $types = Get-Types @('Альфа')
+            Write-Utf8 (Join-Path $a.Root 'Forms/Ф.xml') ($script:FormXml -f ($script:NsA + ' ' + ($Fmt -f 'http://u/1')), '2.17', $types)
+            Write-Utf8 (Join-Path $b.Root 'Forms/Ф.xml') ($script:FormXml -f ($script:NsA + ' ' + ($Fmt -f 'http://u/2')), '2.17', $types)
+            $r = Invoke-Check @($a, $b) @('bytes Forms/Ф.xml')
+            $r.Diff.Count | Should -Be 1
+            $r.ExitCode | Should -Be 1
+        }
+
+        # Файл *.xml, що не є коректним UTF-8, порівнюється побайтово: однакові байти — OK, різні — DIFF.
+        It 'невалідний UTF-8 у *.xml: <Case>' -ForEach @(
+            @{ Case = 'однакові байти — код 0'; Second = [byte[]](0x3C, 0x61, 0xFF, 0x3E); Code = 0; Diffs = 0 }
+            @{ Case = 'різні байти — код 1'; Second = [byte[]](0x3C, 0x61, 0xFE, 0x3E); Code = 1; Diffs = 1 }
+        ) {
+            $a = New-Edition "u1-$($Case.GetHashCode())"; $b = New-Edition "u2-$($Case.GetHashCode())"
+            New-Item -ItemType Directory -Force -Path (Join-Path $a.Root 'Forms'), (Join-Path $b.Root 'Forms') | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $a.Root 'Forms/Ф.xml'), [byte[]](0x3C, 0x61, 0xFF, 0x3E))
+            [System.IO.File]::WriteAllBytes((Join-Path $b.Root 'Forms/Ф.xml'), $Second)
+            $r = Invoke-Check @($a, $b) @('bytes Forms/Ф.xml')
+            $r.Diff.Count | Should -Be $Diffs
+            $r.ExitCode | Should -Be $Code
         }
     }
 
