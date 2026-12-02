@@ -87,39 +87,12 @@ Second.
         (Read-Ledger $repo) | Should -Not -Match 'round 4'
     }
 
-    It 'watch не бере Status, дописаний ДО відкриття вікна (зсув у байтах), і бере свіжий' {
-        $repo = New-SddRepo 'repo-watch'
-        Invoke-Sdd $repo.Dir @('init', 'docs/plans/sub.md') | Out-Null
-        # Кирилиця в старому звіті: зсув у символах був би меншим за зсув у байтах і пустив би хвіст старого рядка.
-        New-Item -ItemType Directory -Path $repo.Ws -Force | Out-Null
-        Add-Report $repo '1' "# Звіт задачі`nStatus: СТАРИЙ`n"
-        $reportPath = Join-Path $repo.Ws 'task-1-report.md'
-        $bytes = [System.IO.File]::ReadAllBytes($reportPath).Length
-        $chars = [System.IO.File]::ReadAllText($reportPath).Length
-        $bytes | Should -BeGreaterThan $chars -Because 'без кирилиці байти й символи не розрізнити'
-        Invoke-Sdd $repo.Dir @('dispatch', '1') | Out-Null
-        # Довжина звіту на відкритті вікна — у БАЙТАХ: це зсув, від якого watch шукає свіжий Status.
-        (Read-Ledger $repo) | Should -Match "(?m)^Window \(task 1\): open [0-9a-f]{40} at \S+; report $bytes — dispatch$"
-        $stale = Invoke-Sdd $repo.Dir @('watch', '1', '-Timeout', '0.5', '-Interval', '0.1')
-        $stale.ExitCode | Should -Be 3
-        $stale.Err[0] | Should -BeLike 'sdd: ERROR watch:*'
-        ($stale.Out -join "`n") | Should -Not -Match 'Status: СТАРИЙ  \('
-
-        Add-Report $repo '1' "Status: СВІЖИЙ`n"
-        $ok = Invoke-Sdd $repo.Dir @('watch', '1', '-Timeout', '5', '-Interval', '0.1')
-        $ok.ExitCode | Should -Be 0
-        $ok.Out[0] | Should -BeLike 'Status: СВІЖИЙ  (*'
-    }
-
-    It 'коміт іншої задачі між вікнами не входить у пакет review і в діапазон done; коміт контролера після watch — входить' {
+    It 'коміт іншої задачі між вікнами не входить у пакет review і в діапазон done; коміт контролера після dispatch — входить' {
         $repo = New-SddRepo 'repo-windows'
         Invoke-Sdd $repo.Dir @('init', 'docs/plans/sub.md') | Out-Null
         Invoke-Sdd $repo.Dir @('dispatch', '1') | Out-Null
         $a = Add-Commit $repo.Dir 'a.txt'
-        Add-Report $repo '1' "Status: DONE`n"
-        (Invoke-Sdd $repo.Dir @('watch', '1', '-Timeout', '5', '-Interval', '0.1')).ExitCode | Should -Be 0
-        (Read-Ledger $repo) | Should -Not -Match 'Window \(task 1\): close' -Because 'watch вікна не закриває'
-        # Контролер комітить задачу між watch і review: цей коміт належить вікну задачі.
+        # Контролер комітить задачу до review: цей коміт належить вікну задачі.
         $k = Add-Commit $repo.Dir 'k.txt'
         # Задача 1c між вікнами задачі 1, потім коміт контролера.
         Invoke-Sdd $repo.Dir @('dispatch', '1c') | Out-Null
@@ -210,6 +183,34 @@ Second.
         $other.ExitCode | Should -Be 1
         $other.Err[0] | Should -BeLike 'sdd: ERROR *вже complete*'
         @(Get-ChildItem -LiteralPath (Split-Path $repo.Ws -Parent) -Directory).Count | Should -Be 1
+    }
+
+    It 'повторний dispatch після розвилки відновлює задачу: BASE лишається, відкрите нове вікно; старі рядки parked читаються; log, watch, resume, handoff — невідомі (#215)' {
+        $repo = New-SddRepo 'repo-resume'
+        Invoke-Sdd $repo.Dir @('init', 'docs/plans/sub.md') | Out-Null
+        Invoke-Sdd $repo.Dir @('dispatch', '1') | Out-Null
+        Add-Commit $repo.Dir 'a.txt' | Out-Null
+        # Рядки старих журналів: розвилка в задачі 1 і стан parked у задачі 1c.
+        $ledgerFile = Join-Path $repo.Ws 'progress.md'
+        [System.IO.File]::AppendAllText($ledgerFile, "Task 1: fork — питання архітектору`nTask 1c: parked — стара нотатка`n", [System.Text.UTF8Encoding]::new($false))
+        $st = Invoke-Sdd $repo.Dir @('status')
+        $st.ExitCode | Should -Be 0
+        ($st.Out -join "`n") | Should -Match 'parked'
+
+        (Invoke-Sdd $repo.Dir @('dispatch', '1', '-Note', 'відповідь архітектора')).ExitCode | Should -Be 0
+        $ledger = Read-Ledger $repo
+        ([regex]::Matches($ledger, '\bbase ')).Count | Should -Be 1 -Because 'BASE записано лише першим dispatch'
+        ([regex]::Matches($ledger, 'Window \(task 1\): open')).Count | Should -Be 2
+        $ledger | Should -Match '(?m)^Task 1: dispatched — відповідь архітектора$'
+        $b = Add-Commit $repo.Dir 'b.txt'
+        (Invoke-Sdd $repo.Dir @('done', '1')).ExitCode | Should -Be 0
+        (Read-Ledger $repo) | Should -Match "(?m)^Task 1: complete \(commits $($repo.Head)\.\.$b; review controller\)$"
+
+        foreach ($gone in 'log', 'watch', 'resume', 'handoff') {
+            $r = Invoke-Sdd $repo.Dir @($gone, '1')
+            $r.ExitCode | Should -Be 2 -Because "sdd $gone прибрано"
+            $r.Err[0] | Should -BeLike 'sdd: ERROR невідома підкоманда*'
+        }
     }
 
     It 'review без нових комітів — відмова, і журнал не дістає рядка закриття вікна' {
