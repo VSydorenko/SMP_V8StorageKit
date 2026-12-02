@@ -23,7 +23,8 @@
 //  }
 // Операції: CreateInfobase, Report, Bind, Unbind, UpdateCfg, DumpConfigToFiles, DumpCfg, LoadCfg, LoadConfigFromFiles.
 // Збій спрацьовує, коли збігаються op і кожне задане поле (шляхи — без регістру й кінцевого `\`); перший збіг — його
-// `exit` (типово 1) і `out`. Невідома команда — код 64.
+// `exit` (типово 1) і `out`. Для DumpConfigToFiles і DumpCfg `version` — версія, що стоїть у базі (UpdateCfg). Невідома
+// команда — код 64.
 //
 // DumpConfigToFiles бере файли версії, що стоїть у базі (state.json), а для бази без версії — запис `infobases` (без
 // поля `extension` — будь-яке розширення). Нічого не знайдено — збій, а не порожня тека: порожній дамп задають явним
@@ -260,7 +261,7 @@ fn run(args: &[String], dir: &Path, scenario: &Value) -> (i32, String, &'static 
     let ib = value_after(args, "/F")
         .or_else(|| value_after(args, "/S"))
         .map(str::to_string);
-    let version = value_after(args, "-v").and_then(|v| v.parse::<i64>().ok());
+    let mut version = value_after(args, "-v").and_then(|v| v.parse::<i64>().ok());
     let op: &'static str = if has(args, "/ConfigurationRepositoryReport") {
         "Report"
     } else if has(args, "/ConfigurationRepositoryBindCfg") {
@@ -284,6 +285,15 @@ fn run(args: &[String], dir: &Path, scenario: &Value) -> (i32, String, &'static 
             "Unknown",
         );
     };
+    let ib_text = ib.clone().unwrap_or_default();
+    let key = state_key(&ib_text, &extension);
+    // Вивантаження й `.cf` не несуть `-v`: для збою за версією беремо ту, що стоїть у базі (state.json).
+    if version.is_none() && matches!(op, "DumpConfigToFiles" | "DumpCfg") {
+        version = state
+            .get(&key)
+            .and_then(|st| st.get("version"))
+            .and_then(Value::as_i64);
+    }
     let call = Call {
         op,
         ib: ib.clone(),
@@ -294,8 +304,7 @@ fn run(args: &[String], dir: &Path, scenario: &Value) -> (i32, String, &'static 
     if let Some(f) = find_failure(scenario, &call) {
         return failure(f, op);
     }
-    let ib = ib.unwrap_or_default();
-    let key = state_key(&ib, &extension);
+    let ib = ib_text;
 
     let (code, out) = match op {
         "Report" => {

@@ -1,119 +1,85 @@
 #Requires -Version 7
-Describe 'kit sync — злиття в головну гілку: гейт -Apply і провал злиття (мок платформи)' {
-    # Гілка "немає нових версій" (sync.psm1 ~140-146) і гілка
-    # ExitCode=2 (провал Invoke-KitMainMerge) не мали жодного тесту — саме тому дефект підказки
-    # ("Повторити злиття: kit sync -Source <key> -MergeMain" без -Apply, хоча без -Apply злиття
-    # не спрацює: umovoju `$MergeMain -and $Apply -and $null -ne $last`) не спіймався. Тут
-    # Invoke-KitSync викликається напряму (не через kit.ps1 підпроцесом), у ЦЬОМУ процесі: лише
-    # так Pester Mock -ModuleName може підмінити функції, що торкаються платформи
-    # (New-ExtensionInfobase, Invoke-V8Designer — нижче за -ModuleName StoragePlatform;
-    # Get-StorageVersions — за -ModuleName sync) чи git-злиття (Merge-KitBranchInto /
-    # Invoke-KitMainMerge, обидві -ModuleName sync), не запускаючи 1cv8.exe. Той самий прийом,
-    # що StorageReport.Tests.ps1 уже застосовує для Invoke-V8Designer (Mock -ModuleName StorageReport).
-    #
-    # New-KitStorageInfobase (кличе New-ExtensionInfobase) і Invoke-KitStorageCheckout
-    # (кличе Invoke-V8Designer) переїхали в StoragePlatform.psm1 — Mock -ModuleName діє лише в
-    # приватному столі команд НАЗВАНОГО модуля, тож ці два виклики тепер мокаються за
-    # -ModuleName StoragePlatform, не sync (мок -ModuleName sync на них нічого більше не
-    # перехопить — sync.psm1 їх узагалі не кличе, тож такі мокі мертві). -ModuleName sync лишається для Get-StorageVersions/Invoke-KitMainMerge/
-    # Merge-KitBranchInto — вони й далі кличуться прямо з sync.psm1. Без правильного шару мока
-    # тест і далі "зелений", але мовчки викликає 1cv8.exe (це й сталось на живому прогоні
-    # — знайдено лише за аномально довгим часом виконання) — тому нижче ще й
-    # Should -Invoke -ModuleName StoragePlatform як доказ перехоплення, а не здогад із таймінгу.
+Describe 'kit sync — злиття в головну гілку: гейт -Apply і провал злиття (фальшива платформа)' {
+    # Гілка "немає нових версій" і гілка ExitCode=2 (провал Invoke-KitMainMerge) колись не мали жодного тесту — саме тому
+    # дефект підказки ("Повторити злиття: kit sync -Source <key> -MergeMain" без -Apply) не спіймався.
+    # Invoke-KitSync викликається в ЦЬОМУ процесі; платформа й раннер — фальшиві процеси, не Mock (див. Sync.Order.Tests.ps1):
+    # версії й файли їх вивантаження — у сценарії фальшивої платформи, раннер — -RunnerPath, «платформа не мала
+    # викликатись» — відсутність у журналі платформи будь-чого, крім звіту. Внутрішні Mock (Invoke-KitMainMerge,
+    # Merge-KitBranchInto) — не межа платформи й лишаються до переносу sync.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
 
-        # Той самий порядок, що читає kit.ps1 (module-order.txt) — sync.psm1 сам нічого не
-        # імпортує (лише оркеструє те, що вже видно з глобальної області), тож тут повторюємо
-        # завантажувач диспетчера один-в-один, а не гадаємо транзитивні залежності.
+        # Той самий порядок, що читає kit.ps1 (module-order.txt) — sync.psm1 сам нічого не імпортує.
         $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
         Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
-        # Раннер Уніки — не справжній: платформу воркспейсу і agent release командою sync/verify беруть із цих моків
-        # (Get-KitRunnerPath шукав би Уніку на машині, Get-KitAgentPlatform/Invoke-KitAgentRelease запускали б справжній v8-runner).
-        Mock -ModuleName sync Get-KitRunnerPath { 'C:\fake\v8-runner.exe' }
-        Mock -ModuleName sync Get-KitAgentPlatform { 'C:\fake\8.3.27.9999\bin\1cv8.exe' }
-        Mock -ModuleName sync Invoke-KitAgentRelease { [pscustomobject]@{ released = $false; disconnected = $false } }
+        $script:Runner = Get-KitFakeRunnerPath
 
         function script:New-KitTestContext {
             param([Parameter(Mandatory)][string]$Repo)
             Invoke-KitPreflight -RepoRoot $Repo
         }
-        function script:New-KitFakeStorageVersion {
-            param([int]$Version, [string]$User = 'gitbot', [string]$Comment = 'версія')
-            [pscustomobject]@{
-                Version = $Version; User = $User; Date = '01.01.2026'; Time = '09:00:00'
-                ConfigVersion = ''; Comment = $Comment; Added = @(); Modified = @(); Deleted = @()
-                Timestamp = [datetime]'2026-01-01T09:00:00'
+        # Версія сховища для сценарію: вивантаження — Configuration.xml.
+        function script:New-StorageVersion {
+            param([int]$Version, [string]$Comment = 'версія')
+            @{ version = $Version; user = 'gitbot'; date = '01.01.2026'; time = '09:00:00'; comment = $Comment
+               files = @{ 'Configuration.xml' = (New-KitFakeConfigurationXml -Name 'Alpha_SMB') } }
+        }
+        # Репозиторій із сховищем Alpha_SMB і фальшивою платформою з версіями $Versions; $Mirror — версія, на якій уже
+        # стоїть дзеркало storage/Alpha_SMB. Платформа — в $script:Platform.
+        function script:New-MergeRepo {
+            param([string]$Name, [object[]]$Versions = @(), [int]$Mirror = 0, [switch]$WithPassword)
+            $repo = New-KitFakeRepo -Root (Join-Path $TestDrive $Name) -WithHooks -WithAgentBase -WithGitignore
+            if ($WithPassword) { Set-KitFakeAgentBase -Repo $repo -Connection 'File=build/ib' -User 'agent' -Password 'pw' }
+            $storageDir = Join-Path $TestDrive "$Name-storage"; New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (@('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
+            if ($Mirror -gt 0) {
+                Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
+                    -FileName 'Configuration.xml' -Content (New-KitFakeConfigurationXml -Name 'Alpha_SMB') `
+                    -Trailers @('Storage-Source: Alpha_SMB', "Storage-Version: $Mirror")
             }
+            $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-platform") -Scenario @{ storages = @(@{ path = $storageDir; versions = @($Versions) }) }
+            # Файл відповіді раннера лежить у воркспейсі всередині репозиторію: без виключення копія брудна, і справжнє злиття відмовляє.
+            Add-Content -LiteralPath (Join-Path $repo '.git/info/exclude') -Value 'fake-platforms.json' -Encoding UTF8
+            foreach ($ws in @((Invoke-KitPreflight -RepoRoot $repo).Workspaces)) { Set-KitFakeRunnerPlatform -WorkspaceDir $ws.FullPath -V8Path $script:Platform.Path }
+            $repo
+        }
+        function script:Get-Ops { param([string]$Op) @(Get-KitFakePlatformCalls -Platform $script:Platform | Where-Object op -eq $Op) }
+        # Платформа не кликалась ні для чого, крім звіту сховища (оновлення бази, вивантаження).
+        function script:Assert-OnlyReports {
+            @(Get-KitFakePlatformCalls -Platform $script:Platform | Where-Object op -ne 'Report' | ForEach-Object op) | Should -BeNullOrEmpty
         }
     }
 
     It 'дзеркало вже синхронне, -MergeMain БЕЗ -Apply — злиття не викликається (лише -Apply дозволяє мутацію)' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'no-pending-preview') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'no-pending-preview-storage'
-        New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
-            @('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-        Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
-            -FileName 'Configuration.xml' -Content (New-KitFakeConfigurationXml -Name 'Alpha_SMB') `
-            -Trailers @('Storage-Source: Alpha_SMB', 'Storage-Version: 5')
-
-        $ctx = New-KitTestContext -Repo $repo
-        # Sync тепер дампить у базі агента (Get-KitSourceInfobase), не в тимчасовій ІБ
-        # зі стабом — New-ExtensionInfobase більше не кличеться. Мок Invoke-V8Designer лишається
-        # ПАСТКОЮ на цьому шляху: дзеркало вже синхронне (pending.Count=0), і платформа тут
-        # узагалі не потрібна — випадковий похід у реальний 1cv8.exe спіймається, а не пройде.
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
-        # Кома навмисно: Get-StorageVersions (StorageReport.psm1:195) сама повертає
-        # comma-wrapped масив, а не голий @(...) — мок мусить давати ту саму форму, щоб не
-        # проходити випадково лише тому, що в наборі один елемент.
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 5 -Comment 'синхронна версія') }
+        $repo = New-MergeRepo 'no-pending-preview' -Versions @(New-StorageVersion 5 'синхронна версія') -Mirror 5
         Mock -ModuleName sync Invoke-KitMainMerge { $true }
 
-        $result = Invoke-KitSync -Context $ctx -MergeMain
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -MergeMain -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 0
         $result.Synced[0].MergedIntoMain | Should -Be $false
         Should -Invoke -ModuleName sync Invoke-KitMainMerge -Times 0
-        # Доказ, що платформа справді не викликана на цьому шляху, а не здогад із часу виконання.
-        Should -Invoke -ModuleName StoragePlatform Invoke-V8Designer -Times 0
+        (Get-Ops 'Report').Count | Should -BeGreaterThan 0 -Because 'контроль: прогін справді дійшов до платформи'
+        # Доказ, що платформа на цьому шляху лише читає звіт: дзеркало вже синхронне, оновлення бази й вивантаження не потрібні.
+        Assert-OnlyReports
     }
 
     It 'дзеркало вже синхронне, -MergeMain РАЗОМ з -Apply — злиття викликається' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'no-pending-apply') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'no-pending-apply-storage'
-        New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
-            @('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-        Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
-            -FileName 'Configuration.xml' -Content (New-KitFakeConfigurationXml -Name 'Alpha_SMB') `
-            -Trailers @('Storage-Source: Alpha_SMB', 'Storage-Version: 5')
-
-        $ctx = New-KitTestContext -Repo $repo
-        # Те саме, що в попередньому тесті — дзеркало вже синхронне, платформа на цьому
-        # шляху не потрібна взагалі; мок Invoke-V8Designer лишається пасткою на регресію.
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
-        # Кома навмисно — та сама форма, що реальна Get-StorageVersions повертає.
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 5 -Comment 'синхронна версія') }
+        $repo = New-MergeRepo 'no-pending-apply' -Versions @(New-StorageVersion 5 'синхронна версія') -Mirror 5
         Mock -ModuleName sync Invoke-KitMainMerge { $true }
 
-        $result = Invoke-KitSync -Context $ctx -Apply $true -MergeMain
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeMain -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 0
         $result.Synced[0].MergedIntoMain | Should -Be $true
         Should -Invoke -ModuleName sync Invoke-KitMainMerge -Times 1
-        # Доказ, що платформа справді не викликана на цьому шляху (див. попередній тест).
-        Should -Invoke -ModuleName StoragePlatform Invoke-V8Designer -Times 0
+        (Get-Ops 'Report').Count | Should -BeGreaterThan 0 -Because 'контроль: прогін справді дійшов до платформи'
+        Assert-OnlyReports
     }
 
     It '-MergeInto гілка без v8storagekit.yaml (чужа гілка) — злиття не виконується, код 4, гілка не зрушила' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'merge-into-legacy') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'merge-into-legacy-storage'; New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (@('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-        Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
-            -FileName 'Configuration.xml' -Content (New-KitFakeConfigurationXml -Name 'Alpha_SMB') `
-            -Trailers @('Storage-Source: Alpha_SMB', 'Storage-Version: 5')
+        $repo = New-MergeRepo 'merge-into-legacy' -Versions @(New-StorageVersion 5) -Mirror 5
         # Гілка без маніфесту — не та гілка, куди зливати (#15).
         git -C $repo checkout -q --orphan legacy 2>&1 | Out-Null
         git -C $repo rm -rqf . 2>&1 | Out-Null
@@ -122,11 +88,8 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
         git -C $repo checkout -q main 2>&1 | Out-Null
         $legacyBefore = git -C $repo rev-parse legacy
 
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 5) }
-
         $ctx = New-KitTestContext -Repo $repo
-        $result = Invoke-KitSync -Context $ctx -Apply $true -MergeMain -MergeInto 'legacy' -InformationVariable infoRecords
+        $result = Invoke-KitSync -Context $ctx -Apply $true -MergeMain -MergeInto 'legacy' -InformationVariable infoRecords -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 4
         $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
         $text | Should -BeLike '*legacy*v8storagekit.yaml немає*'
@@ -134,35 +97,22 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
     }
 
     It '-MergeInto гілка онбордингу з маніфестом — злиття туди, main не зрушив' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'merge-into-onb') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'merge-into-onb-storage'; New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (@('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-        Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
-            -FileName 'Configuration.xml' -Content (New-KitFakeConfigurationXml -Name 'Alpha_SMB') `
-            -Trailers @('Storage-Source: Alpha_SMB', 'Storage-Version: 5')
+        $repo = New-MergeRepo 'merge-into-onb' -Versions @(New-StorageVersion 5) -Mirror 5
         git -C $repo branch onboarding main
         $mainBefore = git -C $repo rev-parse main
 
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 5) }
-
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeMain -MergeInto 'onboarding'
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeMain -MergeInto 'onboarding' -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 0
         git -C $repo merge-base --is-ancestor storage/Alpha_SMB onboarding; $LASTEXITCODE | Should -Be 0
         (git -C $repo rev-parse main) | Should -Be $mainBefore
     }
 
     It '-MergeInto: реплей (pending не порожній) зливає в задану гілку, а не в main — справжній Invoke-KitMainMerge' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'merge-into-replay') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'merge-into-replay-storage'; New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (@('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
+        $repo = New-MergeRepo 'merge-into-replay' -Versions @(New-StorageVersion 7 'перша версія')
         git -C $repo branch onboarding main
         $mainBefore = git -C $repo rev-parse main
 
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 7 -Comment 'перша версія') }
-
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeInto 'onboarding'
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeInto 'onboarding' -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 0
         Get-KitStorageBranchLastVersion -RepoRoot $repo -Branch 'storage/Alpha_SMB' | Should -Be 7
         git -C $repo merge-base --is-ancestor storage/Alpha_SMB onboarding; $LASTEXITCODE | Should -Be 0
@@ -170,18 +120,10 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
     }
 
     It '-MergeInto у неіснуючу гілку — код 4, «Гілки … ще немає» з -MergeInto у рецепті, гілку не створено' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'merge-into-missing') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'merge-into-missing-storage'; New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (@('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-        Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
-            -FileName 'Configuration.xml' -Content (New-KitFakeConfigurationXml -Name 'Alpha_SMB') `
-            -Trailers @('Storage-Source: Alpha_SMB', 'Storage-Version: 5')
+        $repo = New-MergeRepo 'merge-into-missing' -Versions @(New-StorageVersion 5) -Mirror 5
         $mainBefore = git -C $repo rev-parse main
 
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 5) }
-
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeMain -MergeInto 'nope' -InformationVariable infoRecords
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeMain -MergeInto 'nope' -InformationVariable infoRecords -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 4
         $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
         $text | Should -BeLike "*Гілки 'nope' ще немає*-Source Alpha_SMB -Apply -MergeMain -MergeInto nope*"
@@ -190,125 +132,78 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
     }
 
     It 'провал злиття після успішного реплею — ExitCode 2, підказка на повтор із -Apply, дзеркало вже оновлене' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'merge-fails') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'merge-fails-storage'
-        New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
-            @('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-
-        $ctx = New-KitTestContext -Repo $repo
-        # Кома навмисно — та сама форма, що реальна Get-StorageVersions повертає.
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 7 -Comment 'перша версія') }
-        # Реальний виклик /ConfigurationRepositoryUpdateCfg і /DumpConfigToFiles тепер
-        # робить Invoke-KitStorageCheckout у StoragePlatform.psm1, не sync — Mock -ModuleName
-        # діє лише в приватному столі команд названого модуля, тож саме тут.
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
+        $repo = New-MergeRepo 'merge-fails' -Versions @(New-StorageVersion 7 'перша версія')
         Mock -ModuleName sync Merge-KitBranchInto { throw 'симульований збій злиття' }
 
-        $result = Invoke-KitSync -Context $ctx -Apply $true -InformationVariable infoRecords
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -InformationVariable infoRecords -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 4
         $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
         $text | Should -BeLike '*Дзеркало оновлено. Повторити злиття: kit sync -Source Alpha_SMB -Apply -MergeMain*'
         Get-KitStorageBranchLastVersion -RepoRoot $repo -Branch 'storage/Alpha_SMB' | Should -Be 7
-        # Доказ перехоплення, а не здогад із часу виконання: без цього виклик міг мовчки піти
-        # у реальний 1cv8.exe (Invoke-KitStorageCheckout кличе Invoke-V8Designer двічі —
-        # UpdateCfg і DumpConfigToFiles — на кожну версію; тут версія одна).
-        Should -Invoke -ModuleName StoragePlatform Invoke-V8Designer -Times 2
+        # Доказ, що вивантаження справді пройшло через платформу: UpdateCfg і DumpConfigToFiles на кожну версію (версія одна).
+        (Get-Ops 'UpdateCfg').Count | Should -Be 1
+        (Get-Ops 'DumpConfigToFiles').Count | Should -Be 1
     }
 
-    # Відбиток сховища (StorageImprint.psm1). Найважливіший тест
-    # цієї групи: місце запису — ОДРАЗУ після Get-StorageVersions/$maxVersion, ДО розгалуження
-    # "Нових версій немає". Якщо запис стоїть ПІСЛЯ цього розгалуження, фіча не працює рівно в
-    # тому випадку, заради якого зроблена — неактивне (запаковане) сховище ніколи не отримає
-    # відбитка, і session-check лишається з вічним "не визначається".
+    # Відбиток сховища (StorageImprint.psm1). Найважливіший тест цієї групи: місце запису — ОДРАЗУ після звіту/$maxVersion,
+    # ДО розгалуження "Нових версій немає". Якщо запис стоїть ПІСЛЯ цього розгалуження, фіча не працює рівно в тому випадку,
+    # заради якого зроблена — неактивне (запаковане) сховище ніколи не отримає відбитка, і session-check лишається з вічним
+    # "не визначається".
     It 'відбиток пишеться в гілці "Нових версій немає" — саме для неактивного сховища' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'imprint-no-pending') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'imprint-no-pending-storage'
-        New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
-            @('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-        Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
-            -FileName 'Configuration.xml' -Content (New-KitFakeConfigurationXml -Name 'Alpha_SMB') `
-            -Trailers @('Storage-Source: Alpha_SMB', 'Storage-Version: 5')
+        $repo = New-MergeRepo 'imprint-no-pending' -Versions @(New-StorageVersion 5 'синхронна версія') -Mirror 5
 
-        $ctx = New-KitTestContext -Repo $repo
-        # Платформа на цьому шляху не потрібна взагалі (дзеркало вже синхронне) —
-        # мок лишається пасткою на регресію, не доказом нормального виклику.
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
-        # Кома навмисно — та сама форма, що реальна Get-StorageVersions повертає.
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 5 -Comment 'синхронна версія') }
-
-        $result = Invoke-KitSync -Context $ctx
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 0
         $result.Synced[0].Versions.Count | Should -Be 0   # довести, що це саме гілка "нових версій немає"
 
         $imprintPath = Join-Path $repo 'build/session-check/Alpha_SMB.json'
         $imprintPath | Should -Exist
-        $imprint = Get-Content -LiteralPath (Join-Path $repo 'build/session-check/Alpha_SMB.json') -Raw | ConvertFrom-Json
+        $imprint = Get-Content -LiteralPath $imprintPath -Raw | ConvertFrom-Json
         $imprint | Should -Not -BeNullOrEmpty
         $imprint.version | Should -Be 5
-        Should -Invoke -ModuleName StoragePlatform Invoke-V8Designer -Times 0
+        Assert-OnlyReports
     }
 
     It 'відбиток пишеться БЕЗ -Apply (прев''ю); version у ньому — максимум зі звіту, НЕ кількість версій' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'imprint-preview') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'imprint-preview-storage'
-        New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
-            @('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-
-        $ctx = New-KitTestContext -Repo $repo
-        # Платформа на цьому шляху не потрібна взагалі — мок лишається пасткою на регресію.
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
         # Дві версії з розривом (3, 9) — максимум 9, кількість 2: version у відбитку МАЄ бути 9.
-        Mock -ModuleName sync Get-StorageVersions {
-            , @(
-                (New-KitFakeStorageVersion -Version 3 -Comment 'перша')
-                (New-KitFakeStorageVersion -Version 9 -Comment 'друга')
-            )
-        }
+        $repo = New-MergeRepo 'imprint-preview' -Versions @((New-StorageVersion 3 'перша'), (New-StorageVersion 9 'друга'))
 
-        $result = Invoke-KitSync -Context $ctx
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 0
         (git -C $repo branch --list 'storage/*') | Should -BeNullOrEmpty   # прев'ю нічого не комітить — контракт "-Apply лише за проханням" не порушено
 
         $imprint = Get-Content -LiteralPath (Join-Path $repo 'build/session-check/Alpha_SMB.json') -Raw | ConvertFrom-Json
         $imprint | Should -Not -BeNullOrEmpty
         $imprint.version | Should -Be 9
-        Should -Invoke -ModuleName StoragePlatform Invoke-V8Designer -Times 0
+        Assert-OnlyReports
     }
 
     It 'відбиток пишеться З -Apply' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'imprint-apply') -WithHooks -WithAgentBase
-        $storageDir = Join-Path $TestDrive 'imprint-apply-storage'
-        New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
-            @('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-
-        $ctx = New-KitTestContext -Repo $repo
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 7 -Comment 'перша версія') }
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
+        $repo = New-MergeRepo 'imprint-apply' -Versions @(New-StorageVersion 7 'перша версія')
         Mock -ModuleName sync Invoke-KitMainMerge { $true }
 
-        $result = Invoke-KitSync -Context $ctx -Apply $true
+        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -RunnerPath $script:Runner
         $result.ExitCode | Should -Be 0
         Get-KitStorageBranchLastVersion -RepoRoot $repo -Branch 'storage/Alpha_SMB' | Should -Be 7
 
         $imprint = Get-Content -LiteralPath (Join-Path $repo 'build/session-check/Alpha_SMB.json') -Raw | ConvertFrom-Json
         $imprint | Should -Not -BeNullOrEmpty
         $imprint.version | Should -Be 7
-        Should -Invoke -ModuleName StoragePlatform Invoke-V8Designer -Times 2
+        (Get-Ops 'UpdateCfg').Count | Should -Be 1
+        (Get-Ops 'DumpConfigToFiles').Count | Should -Be 1
     }
 
-    It '#26: sync передає пароль бази агента в Get-StorageVersions і в Invoke-KitStorageCheckout' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'pwd-sync') -WithHooks -WithAgentBase -WithGitignore
-        Set-KitFakeAgentBase -Repo $repo -Connection 'File=build/ib' -User 'agent' -Password 'pw'
-        $storageDir = Join-Path $TestDrive 'pwd-sync-storage'; New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (@('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { [pscustomobject]@{ ExitCode = 0; Output = '' } }
-        Mock -ModuleName sync Get-StorageVersions { , @(New-KitFakeStorageVersion -Version 7) }
-        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true
-        Should -Invoke -ModuleName sync Get-StorageVersions -ParameterFilter { $Password -eq 'pw' -and $User -eq 'agent' } -Times 1
-        Should -Invoke -ModuleName StoragePlatform Invoke-V8Designer -ParameterFilter { $Password -eq 'pw' } -Times 2
+    It '#26: sync передає пароль бази агента у звіт і в оновлення/вивантаження версії' {
+        $repo = New-MergeRepo 'pwd-sync' -Versions @(New-StorageVersion 7) -WithPassword
+        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner
+        $calls = @(@(Get-Ops 'Report') + @(Get-Ops 'UpdateCfg') + @(Get-Ops 'DumpConfigToFiles'))
+        (Get-Ops 'Report').Count | Should -Be 1
+        (Get-Ops 'UpdateCfg').Count | Should -Be 1
+        (Get-Ops 'DumpConfigToFiles').Count | Should -Be 1
+        foreach ($c in $calls) {
+            $a = [string[]]$c.argv
+            $a[[array]::IndexOf($a, '/N') + 1] | Should -Be 'agent' -Because "користувач у $($c.op)"
+            $a[[array]::IndexOf($a, '/P') + 1] | Should -Be 'pw' -Because "пароль у $($c.op)"
+        }
     }
 }
