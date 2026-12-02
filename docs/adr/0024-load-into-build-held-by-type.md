@@ -3,8 +3,8 @@
 Status: accepted 2026-11-28
 Decided by: architect
 Supersedes: ADR-0023 п. 2 (лише механізм правила про завантаження; решта п. 2 діє)
-Spec: docs/specs/2026-11-28-rust-phase3-storage-design.md §5.1
-Plan: docs/plans/2026-11-28-rust-phase3-b1-foundation.md
+Source: спека фази 3 переносу на Rust (#163) §5.1 (закрита за ADR-0027, текст — в історії git)
+Plan: план блоку «Основа» фази 3 (#157; текст — в історії git)
 
 ## Context
 

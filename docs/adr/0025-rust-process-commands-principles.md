@@ -1,8 +1,8 @@
 # ADR-0025: Перенесення команд процесу в Rust — формати для інших, регулярні вирази, корінь `-C`, тести
 
-Status: accepted 2026-11-28
+Status: accepted 2026-11-28; замінено частково 2026-12-02 — пп. 1 і 4 замінено ADR-0027 пп. 3–4
 Decided by: architect
-Spec: docs/specs/2026-11-28-rust-phase4-process-design.md §5
+Source: спека фази 4 переносу на Rust (#173) §5 (закрита за ADR-0027, текст — в історії git)
 Supplements: ADR-0014, ADR-0021
 
 ## Context
