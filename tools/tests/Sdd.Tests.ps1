@@ -1,12 +1,10 @@
 #Requires -Version 7
 # sdd (оригінал — agent-kit 0.9.1 tests/sdd.test.mjs): лише запобіжники механіки виконання плану.
-# Запуск — підпроцесом через обгортку bin/sdd з копії kit на синтетичному git-репо з планом.
+# Запуск — чорною скринькою через bin/kit.exe копії kit (фальшивий pwsh у PATH, ADR-0027 п. 3) на синтетичному git-репо з планом.
 Describe 'sdd — запобіжники журналу, вікон і раундів' {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
-        $script:Bash = Get-KitBashPath
-        $script:KitRoot = Split-Path (Split-Path $script:Kit -Parent) -Parent
 
         $script:Plan = @'
 # Demo plan
@@ -48,15 +46,8 @@ Second.
         }
         function script:Invoke-Sdd {
             param([string]$Dir, [string[]]$Arguments)
-            $errFile = Join-Path $TestDrive "err-$([guid]::NewGuid()).txt"
-            Push-Location $Dir
-            try { $out = & $script:Bash (Join-Path $script:KitRoot 'bin/sdd') @Arguments 2>$errFile; $code = $LASTEXITCODE }
-            finally { Pop-Location }
-            [pscustomobject]@{
-                ExitCode = $code
-                Out      = @($out | ForEach-Object { [string]$_ })
-                Err      = @(Get-Content -LiteralPath $errFile -Encoding UTF8 -ErrorAction SilentlyContinue)
-            }
+            $r = Invoke-KitExeProcess -Kit $script:Kit -WorkDir $Dir -Command 'sdd' -Arguments $Arguments
+            [pscustomobject]@{ ExitCode = $r.ExitCode; Out = @($r.Out); Err = @($r.Err) }
         }
         function script:Read-Ledger { param($Repo) [System.IO.File]::ReadAllText((Join-Path $Repo.Ws 'progress.md')) }
         function script:Add-Report {
@@ -250,8 +241,6 @@ Describe 'sdd init — план без заголовків задач' {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
-        $script:Bash = Get-KitBashPath
-        $script:KitRoot = Split-Path (Split-Path $script:Kit -Parent) -Parent
         function script:New-PlanRepo {
             param([string]$Name, [string]$PlanText)
             $dir = Join-Path $TestDrive $Name
@@ -264,11 +253,8 @@ Describe 'sdd init — план без заголовків задач' {
         }
         function script:Invoke-Init {
             param([string]$Dir)
-            $errFile = Join-Path $TestDrive "err-$([guid]::NewGuid()).txt"
-            Push-Location $Dir
-            try { $out = & $script:Bash (Join-Path $script:KitRoot 'bin/sdd') init docs/plans/p.md 2>$errFile; $code = $LASTEXITCODE }
-            finally { Pop-Location }
-            [pscustomobject]@{ Code = $code; Out = ($out -join "`n"); Err = (@(Get-Content -LiteralPath $errFile -Encoding UTF8 -ErrorAction SilentlyContinue) -join "`n") }
+            $r = Invoke-KitExeProcess -Kit $script:Kit -WorkDir $Dir -Command 'sdd' -Arguments @('init', 'docs/plans/p.md')
+            [pscustomobject]@{ Code = $r.ExitCode; Out = (@($r.Out) -join "`n"); Err = (@($r.Err) -join "`n") }
         }
     }
 
