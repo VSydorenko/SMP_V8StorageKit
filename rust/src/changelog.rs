@@ -64,9 +64,33 @@ pub fn compare(a: &str, b: &str) -> Result<Ordering, String> {
 
 /// Текст файла для розбору JSON: UTF-8, BOM знімається, коментарі `//` і `/* */` дозволені (як у шарах профілю).
 pub fn read_text_lossy(path: &Path) -> std::io::Result<String> {
-    let bytes = std::fs::read(path)?;
-    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    Ok(String::from_utf8_lossy(body).into_owned())
+    Ok(decode_text(&std::fs::read(path)?))
+}
+
+/// Байти → текст, як `File.ReadAllText`: BOM UTF-8, UTF-16 (LE/BE) знімається й враховується; без BOM — UTF-8.
+pub fn decode_text(bytes: &[u8]) -> String {
+    let utf16 = |b: &[u8], le: bool| -> String {
+        let units: Vec<u16> = b
+            .chunks(2)
+            .filter(|c| c.len() == 2)
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    if let Some(b) = bytes.strip_prefix(b"\xFF\xFE") {
+        utf16(b, true)
+    } else if let Some(b) = bytes.strip_prefix(b"\xFE\xFF") {
+        utf16(b, false)
+    } else {
+        let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        String::from_utf8_lossy(body).into_owned()
+    }
 }
 
 pub fn parse_json_file_text(text: &str) -> Result<J, String> {
@@ -330,10 +354,17 @@ pub fn project_version(root: &Path) -> ProjectVersion {
             error: None,
         };
     }
-    let data = match read_text_lossy(&path)
+    // Порожній (чи лише з пробілами) профіль — як `ConvertFrom-Json` без даних: версії немає, не помилка.
+    let parsed = read_text_lossy(&path)
         .map_err(|e| e.to_string())
-        .and_then(|t| parse_json_file_text(&t))
-    {
+        .and_then(|t| {
+            if t.trim().is_empty() {
+                Ok(J::Null)
+            } else {
+                parse_json_file_text(&t)
+            }
+        });
+    let data = match parsed {
         Ok(d) => d,
         Err(e) => {
             return ProjectVersion {

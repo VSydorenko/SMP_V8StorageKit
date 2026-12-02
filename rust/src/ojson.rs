@@ -118,7 +118,15 @@ impl P<'_> {
                     }
                     self.ws();
                     match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
+                        Some(b',') => {
+                            self.i += 1;
+                            // Кінцева кома: ConvertFrom-Json її приймає.
+                            self.ws();
+                            if self.s.get(self.i) == Some(&b'}') {
+                                self.i += 1;
+                                return Ok(J::Obj(pairs));
+                            }
+                        }
                         Some(b'}') => {
                             self.i += 1;
                             return Ok(J::Obj(pairs));
@@ -140,7 +148,14 @@ impl P<'_> {
                     items.push(self.value(depth + 1)?);
                     self.ws();
                     match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
+                        Some(b',') => {
+                            self.i += 1;
+                            self.ws();
+                            if self.s.get(self.i) == Some(&b']') {
+                                self.i += 1;
+                                return Ok(J::Arr(items));
+                            }
+                        }
                         Some(b']') => {
                             self.i += 1;
                             return Ok(J::Arr(items));
@@ -227,11 +242,18 @@ impl P<'_> {
                     let mut b = [0u16; 2];
                     out.extend_from_slice(ch.encode_utf16(&mut b));
                 }
-                c if c < 0x20 => return self.err("керівний символ у рядку"),
                 _ => {
-                    // Зібрати весь UTF-8 символ.
-                    let rest = std::str::from_utf8(&self.s[self.i..]).unwrap_or("");
-                    let ch = rest.chars().next();
+                    // Весь UTF-8 символ; сирий керівний символ у рядку ConvertFrom-Json приймає.
+                    let width = match c {
+                        0xC0..=0xDF => 2,
+                        0xE0..=0xEF => 3,
+                        0xF0..=0xFF => 4,
+                        _ => 1,
+                    };
+                    let end = (self.i + width).min(self.s.len());
+                    let ch = std::str::from_utf8(&self.s[self.i..end])
+                        .ok()
+                        .and_then(|r| r.chars().next());
                     match ch {
                         Some(ch) => {
                             let mut b = [0u16; 2];
@@ -261,7 +283,9 @@ fn escape(s: &str, out: &mut String) {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) < 0x20 || matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}') => {
+                out.push_str(&format!("\\u{:04x}", c as u32))
+            }
             c => out.push(c),
         }
     }
@@ -324,8 +348,23 @@ mod tests {
 
     #[test]
     fn broken_json_is_error() {
-        for t in ["", "{", "[1,]", "{\"a\":}", "{\"a\":1} x", "[1"] {
+        for t in ["", "{", "[1,,2]", "{\"a\":}", "{\"a\":1} x", "[1"] {
             assert!(parse(t).is_err(), "{t:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod lenient_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_trailing_commas_and_raw_tab_and_escapes_line_separators() {
+        let v = parse("{\"a\":[1,2,],\"b\":\"x\ty\",}").unwrap();
+        assert_eq!(
+            v.get("a"),
+            Some(&J::Arr(vec![J::Num("1".into()), J::Num("2".into())]))
+        );
+        assert_eq!(to_text(&J::str("a\u{2028}b\u{85}")), "\"a\\u2028b\\u0085\"");
     }
 }

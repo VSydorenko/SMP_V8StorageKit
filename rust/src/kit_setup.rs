@@ -161,9 +161,7 @@ fn read_setup_text(path: &Path) -> Option<String> {
     if !path.is_file() {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    Some(String::from_utf8_lossy(body).into_owned())
+    Some(changelog::decode_text(&std::fs::read(path).ok()?))
 }
 
 fn newline_of(text: Option<&str>) -> &'static str {
