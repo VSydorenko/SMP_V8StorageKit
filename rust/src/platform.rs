@@ -383,6 +383,71 @@ pub fn checkout_version(
     Ok(count_files(target_dir)?)
 }
 
+/// `New-V8FileInfobase -NoReplace`: створити порожню файлову базу за шляхом, якого ще немає. Kit базу агента не
+/// видаляє й не перезаписує ніколи: будь-який наявний шлях — зупинка, а не стирання. Перевірка межі — до всього;
+/// сама тека створюється без «створити, якщо немає» (`create_dir`), тож тека, що з'явилась між перевіркою й
+/// створенням, дає відмову. Платформу кличе лише цей модуль; пароля тут немає (порожня база без користувачів).
+pub fn create_file_infobase(
+    path: &Path,
+    must_be_under: &Path,
+    repo_root: &Path,
+    owned_root: Option<&Path>,
+    v8_path: &Path,
+) -> Result<(), String> {
+    crate::path_safety::assert_safe_work_path(
+        path,
+        must_be_under,
+        repo_root,
+        owned_root,
+        "Path інфобази",
+    )?;
+    if path.exists() {
+        return Err(format!(
+            "Шлях бази '{}' уже існує — із -NoReplace kit його не стирає й нічого не створює. Прибирає наявне людина.",
+            path.display()
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    fs::create_dir(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let log = path.join("create.log");
+    let line = format!(
+        "CREATEINFOBASE File=\"{}\"; /DisableStartupDialogs /Out \"{}\"",
+        path.display(),
+        log.display()
+    );
+    let status = platform_command(v8_path, &line)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| {
+            format!(
+                "Платформа {} ({EXE_NAME}) не запустилась: {e}",
+                v8_path.display()
+            )
+        })?;
+    let output = match fs::read(&log) {
+        Ok(bytes) => {
+            let _ = fs::remove_file(&log);
+            String::from_utf8_lossy(&bytes)
+                .trim_start_matches('\u{feff}')
+                .trim()
+                .to_string()
+        }
+        Err(_) => String::new(),
+    };
+    assert_no_license_problem(&output)?;
+    if status.code() != Some(0) {
+        return Err(format!(
+            "Не вдалося створити файлову ІБ у {} : {output}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

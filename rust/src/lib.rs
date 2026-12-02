@@ -33,6 +33,7 @@ pub mod platform;
 pub mod pr_gate;
 pub mod proc;
 pub mod profile;
+pub mod provision;
 pub mod repo_path;
 pub mod review_pack;
 pub mod runner;

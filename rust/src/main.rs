@@ -31,8 +31,8 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, dump, install_hooks, kit_setup, pr_gate, profile, review_pack,
-    runner, sdd, session_board, session_check, supply_marker, unica, verify,
+    adopt, check, cli, config, doc, dump, install_hooks, kit_setup, pr_gate, profile, provision,
+    review_pack, runner, sdd, session_board, session_check, supply_marker, unica, verify,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -93,6 +93,7 @@ fn print_help(root: Option<&Path>) {
     names.push(supply_marker::COMMAND.to_string());
     names.push(verify::COMMAND.to_string());
     names.push(dump::COMMAND.to_string());
+    names.push(provision::COMMAND.to_string());
     names.sort();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
@@ -906,6 +907,9 @@ fn main() {
     if is_command(&command, verify::COMMAND) {
         exit(verify_command(&tokens[1..]));
     }
+    if is_command(&command, provision::COMMAND) {
+        exit(provision_command(&tokens[1..]));
+    }
     if is_command(&command, dump::COMMAND) {
         exit(dump_command(&tokens[1..]));
     }
@@ -1001,4 +1005,67 @@ fn pr_gate_command(args: &[String]) -> i32 {
         Ok(code) => code,
         Err(f) => process_fail(NAME, &f.message, f.code),
     }
+}
+
+/// `kit provision [-RepoRoot p] [-Workspace w] [-Source s] [-Template f.dt] [-Remember] [-ServerBase Existing]
+/// [-RunnerPath p] [-Apply]`: префлайт `Mode::Strict` → `provision::run`. `-ServerBase` приймає лише `Existing`
+/// (ValidateSet у PowerShell-версії): інше значення — помилка виклику, код 2, до префлайту.
+/// Коди: 0 — прев'ю чи виконано; 1 — зупинка; 2 — помилка виклику.
+fn provision_command(args: &[String]) -> i32 {
+    const NAME: &str = provision::COMMAND;
+    let mut spec: Vec<(&str, cli::Kind)> = vec![
+        ("RepoRoot", cli::Kind::Str),
+        ("Workspace", cli::Kind::Str),
+        ("Source", cli::Kind::Str),
+        ("Template", cli::Kind::Str),
+        ("ServerBase", cli::Kind::Str),
+        ("RunnerPath", cli::Kind::Str),
+    ];
+    spec.push(("Remember", cli::Kind::Switch));
+    spec.push(("Apply", cli::Kind::Switch));
+    let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(NAME, &m, 2));
+    if parsed.help {
+        println!(
+            "usage: kit provision [-RepoRoot <значення>] [-Workspace <значення>] [-Source <значення>] [-Template <значення>] [-Remember] [-ServerBase <Existing>] [-RunnerPath <значення>] [-Apply]"
+        );
+        return 0;
+    }
+    if let Some(first) = parsed.positional.first() {
+        fail(
+            NAME,
+            &format!(
+                "позиційний токен '{first}': команди сховища приймають лише -Ім'я значення і -Прапорець (pwsh -File розщеплює -Ім'я:значення на два токени — пиши -Ім'я значення)"
+            ),
+            2,
+        );
+    }
+    let server_base = str_arg(&parsed, "ServerBase");
+    if let Some(v) = &server_base
+        && !v.eq_ignore_ascii_case("Existing")
+    {
+        fail(
+            NAME,
+            &format!("-ServerBase: значення '{v}' недопустиме; допустиме лише Existing"),
+            2,
+        );
+    }
+    let repo_root = match str_arg(&parsed, "RepoRoot") {
+        Some(r) => PathBuf::from(r),
+        None => std::env::current_dir()
+            .unwrap_or_else(|e| fail(NAME, &format!("поточна тека не визначена: {e}"), 1)),
+    };
+    let ctx = config::preflight(&repo_root, config::Mode::Strict)
+        .unwrap_or_else(|stop| fail(NAME, &stop.message, 1));
+    let opts = provision::Options {
+        workspace: str_arg(&parsed, "Workspace"),
+        source: str_arg(&parsed, "Source"),
+        apply: switch_arg(&parsed, "Apply"),
+        template: str_arg(&parsed, "Template"),
+        remember: switch_arg(&parsed, "Remember"),
+        server_base: server_base.filter(|v| !v.is_empty()),
+        runner_path: str_arg(&parsed, "RunnerPath")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+    };
+    provision::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
 }
