@@ -70,7 +70,7 @@ function Get-KitDirtyRecords {
         $records.Add([pscustomobject]@{ Status = $status; Path = $path; OldPath = $oldPath })
     }
     # Без коми-обгортки — та сама конвенція, що й Select-KitSources (Preflight.psm1): кожен із
-    # викликачів (adopt.psm1, dump.psm1) сам загортає результат у @(...).
+    # викликачів сам загортає результат у @(...).
     $records.ToArray()
 }
 

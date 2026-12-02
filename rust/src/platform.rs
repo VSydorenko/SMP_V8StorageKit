@@ -2,7 +2,8 @@
 // запускає її процес; поза цим модулем запуск платформи ловить запобіжник rust/tests/git_guard.rs. Динамічний
 // `Command::new` у модулі один — приватна функція `platform_command`; усе, що запускає платформу, йде через неї.
 //
-// Модуль має лише операції, які кличе `verify`: `ConfigurationRepositoryUpdateCfg` і `DumpConfigToFiles` у базі агента.
+// Модуль має лише операції, які кличуть `verify` і `dump`: `ConfigurationRepositoryUpdateCfg` (verify) і
+// `DumpConfigToFiles` (verify — у базі агента, dump — у дев-базі людини, лише читання) та пошук платформи на диску.
 // Прив'язку ІБ до сховища не переносимо: UpdateCfg основної конфігурації її не потребує (вимір спайку,
 // StoragePlatform.psm1); kit у сховище не пише. Запобіжник у rust/tests/git_guard.rs відхиляє в цьому модулі
 // будь-які операції запису у сховище.
@@ -253,6 +254,43 @@ fn update_cfg(
     ))
 }
 
+/// Корінь платформ за умовчанням (`$script:DefaultPlatformRoots.x64`).
+const DEFAULT_ROOT: &str = "C:\\Program Files\\1cv8";
+
+/// `Get-V8Path` без `-Version`: `<корінь>\8.3.27.1644\bin\1cv8.exe`, інакше найвища за ім'ям тека `8.3.27.*` з
+/// виконуваним файлом. Корінь `None` — типовий `C:\Program Files\1cv8`. Лише читання файлової системи: запуск — вище.
+pub fn find_platform(root: Option<&Path>) -> Result<PathBuf, String> {
+    const DEFAULT_VERSION: &str = "8.3.27.1644";
+    let root = root.map_or_else(|| PathBuf::from(DEFAULT_ROOT), Path::to_path_buf);
+    let tail = format!("bin\\{EXE_NAME}");
+    let candidate = root.join(DEFAULT_VERSION).join(&tail);
+    if candidate.exists() {
+        return Ok(candidate);
+    }
+    if root.exists() {
+        let mut names: Vec<String> = fs::read_dir(&root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .filter(|n| n.starts_with("8.3.27."))
+            .collect();
+        names.sort_by(|a, b| b.cmp(a));
+        if let Some(found) = names
+            .iter()
+            .map(|n| root.join(n).join(&tail))
+            .find(|p| p.exists())
+        {
+            return Ok(found);
+        }
+    }
+    Err(format!(
+        "Платформу 1С гілки 8.3.27.x не знайдено. Очікувався {}",
+        candidate.display()
+    ))
+}
+
 /// Кількість файлів під текою (`Get-ChildItem -Recurse -File`: приховані й системні не рахуються).
 fn count_files(dir: &Path) -> Result<usize, String> {
     let err = |e: std::io::Error| format!("'{}': {e}", dir.display());
@@ -270,6 +308,33 @@ fn count_files(dir: &Path) -> Result<usize, String> {
         }
     }
     Ok(n)
+}
+
+/// `dump`: `DumpConfigToFiles` у базі з `d` в ПОРОЖНЮ теку `dir` (розширення — з `-Extension`). Службових файлів
+/// платформи не прибирає (як PowerShell-версія). Ненульовий код — зупинка (зайнята база — з порадою); успіх —
+/// кількість файлів у теці.
+pub fn dump_config(
+    d: &Designer,
+    target: &Target,
+    dir: &Path,
+    infobase_name: &str,
+) -> Result<usize, String> {
+    let r = run_designer(
+        d,
+        &[format!(
+            "/DumpConfigToFiles \"{}\"{}",
+            dir.display(),
+            extension_arg(target)
+        )],
+    )?;
+    if r.exit_code != 0 {
+        assert_not_busy(&r.output, infobase_name)?;
+        return Err(format!(
+            "Вивантаження {} не вдалося: {}",
+            target.key, r.output
+        ));
+    }
+    count_files(dir)
 }
 
 /// `Invoke-KitStorageCheckout`: версія сховища → порожня тека `target_dir`: UpdateCfg, DumpConfigToFiles, без

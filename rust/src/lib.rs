@@ -12,6 +12,8 @@ pub mod check;
 pub mod changelog;
 pub mod cli;
 pub mod config;
+// `kit dump`: дамп живої бази людини в дерево джерела (`truth: dump`/`vendor`).
+pub mod dump;
 // `kit doc` і `kit review-pack`: команди процесу (ADR-0027 п. 3).
 pub mod doc;
 pub mod gh;
@@ -26,7 +28,7 @@ pub mod ojson;
 pub mod install_hooks;
 // Безпечний шлях роботи й єдине місце рекурсивного видалення тек (ADR-0023 п. 1).
 pub mod path_safety;
-// Платформа 1С (`1cv8.exe`, DESIGNER): єдине місце запуску; лише операції, які кличе `verify`.
+// Платформа 1С (`1cv8.exe`, DESIGNER): єдине місце запуску; лише операції, які кличуть `verify` і `dump`.
 pub mod platform;
 pub mod proc;
 pub mod profile;
