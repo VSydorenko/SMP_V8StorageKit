@@ -510,12 +510,12 @@ Describe 'Команди процесу в зворотних лапках' -Tag
 
     It 'контроль: неіснуюча підкоманда і неіснуючий прапорець — знахідки; справжні, регістр і плейсхолдери — ні' {
         $root = Join-Path $TestDrive 'shape-cmds'
-        $body = 'Дивись `doc nosuchcmd` і `doc anchors -NoSuchFlag`. Справжні: `doc anchors`, `doc find <regex> -max 5`, `doc <файл> 3-9`.' + "`n" +
+        $body = 'Дивись `sdd nosuchcmd` і `doc find x -NoSuchFlag`. Справжні: `doc find x`, `doc find <regex> -max 5`, `doc <файл> 3-9`.' + "`n" +
         'Префікс прапорця: `doc find x -Ma`.' + "`n"
         New-KitShapeSkill $root 'probe' "name: probe`ndescription: d" $body
         $p = Get-KitCommandUsageProblems $root $script:PluginRoot
         $joined = $p -join "`n"
-        $joined | Should -Match 'doc nosuchcmd.*немає підкоманди'
+        $joined | Should -Match 'sdd nosuchcmd.*немає підкоманди'
         $joined | Should -Match 'doc … -NoSuchFlag'
         $joined | Should -Match 'doc … -Ma.:'
         $p.Count | Should -Be 3 -Because $joined

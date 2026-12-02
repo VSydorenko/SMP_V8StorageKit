@@ -133,8 +133,8 @@ Export-ModuleMember -Function Invoke-KitProbeArgv
 }
 
 Describe 'Дефект закрито: обгортка bin/ доносить -Ім''я:false цілим' {
-    # -Code розібрано як прапорець, шляхів немає — помилка виклику refs без шляху. Колишній дефект:
-    # шлях `False`, код 0 і рядок «next: … doc refs False» (bash) чи «-Code: прапорець без значення» (.ps1).
+    # -CaseSensitive розібрано як прапорець, шаблону немає — помилка виклику find без шаблону. Колишній дефект:
+    # шлях `False`, код 0 і рядок «next: … doc find False» (bash) чи «-Code: прапорець без значення» (.ps1).
     BeforeAll {
         $kit = Copy-KitTools -Root (Join-Path $TestDrive 'doc-kit')
         $script:DocRoot = Split-Path (Split-Path $kit -Parent) -Parent
@@ -143,17 +143,17 @@ Describe 'Дефект закрито: обгортка bin/ доносить -�
         git -C $script:DocRepo init -q 2>$null
         function script:Assert-KitCodeFalse($r) {
             $r.ExitCode | Should -Be 2 -Because ($r.Out + $r.Err -join "`n")
-            $r.Err[0] | Should -Be 'doc: ERROR doc refs <шлях...> | doc refs -Dead'
+            $r.Err[0] | Should -Be 'doc: ERROR doc find <regex>'
             ($r.Out -join "`n") | Should -Not -Match 'False'
         }
     }
 
-    It 'bash bin/doc refs -Code:false — -Code = false, а не пошук шляху False' {
-        Assert-KitCodeFalse (Invoke-KitExe -Exe (Get-KitBashPath) -Arguments @((Join-Path $script:DocRoot 'bin/doc'), 'refs', '-Code:false') -WorkDir $script:DocRepo)
+    It 'bash bin/doc find -CaseSensitive:false — -CaseSensitive = false, а не пошук шляху False' {
+        Assert-KitCodeFalse (Invoke-KitExe -Exe (Get-KitBashPath) -Arguments @((Join-Path $script:DocRoot 'bin/doc'), 'find', '-CaseSensitive:false') -WorkDir $script:DocRepo)
     }
 
-    It 'pwsh -c bin/doc.ps1 refs -Code:false — PowerShell дає $args `-Code:` і `false`, обгортка склеює' {
-        $cmd = "& '$((Join-Path $script:DocRoot 'bin/doc.ps1').Replace("'", "''"))' refs -Code:false; exit `$LASTEXITCODE"
+    It 'pwsh -c bin/doc.ps1 find -CaseSensitive:false — PowerShell дає $args `-CaseSensitive:` і `false`, обгортка склеює' {
+        $cmd = "& '$((Join-Path $script:DocRoot 'bin/doc.ps1').Replace("'", "''"))' find -CaseSensitive:false; exit `$LASTEXITCODE"
         Assert-KitCodeFalse (Invoke-KitExe -Exe (Get-Command pwsh).Source -Arguments @('-NoProfile', '-Command', $cmd) -WorkDir $script:DocRepo)
     }
 }

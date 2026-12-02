@@ -260,7 +260,7 @@ Kit працює лише з форматом Designer. Вихідники в ED
 |---|---|---|
 | `sdd` | Журнал виконання плану: вікна задач, раунди, рішення | `init <план>`, `dispatch <N> -Model … -Weight …`, `watch`, `review`, `fix <N> -Note …`, `done`, `ruling`, `status`, `handoff`, `close` |
 | `review-pack` | Пакет для рецензента: лише зміни гілки | `review-pack <base> [<head>]`, `review-pack -Branch` |
-| `doc` | Читання документа частинами, пошук, якорі, борг | `doc <файл>`, `doc <файл> §N`, `doc find`, `doc anchors`, `doc refs`, `doc debt`, `doc history` |
+| `doc` | Читання документа частинами, пошук | `doc <файл>`, `doc <файл> §N`, `doc find` |
 | `pr-gate` | Життя PR і worktree | `start <issue> [<slug>]`, `open [-Draft]`, `ready`, `land <pr>`, `cleanup`, `scratch add\|rm` |
 | `track` | Статус і структура в GitHub | `track status`, `track spec <спека>`, `track milestone <назва>` |
 | `session-board` | Дошка сесій для архітектора | `session-board [-Fetch]` |
