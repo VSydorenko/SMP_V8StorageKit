@@ -14,8 +14,9 @@
 //  partial   — друкує рядок у stdout і stderr, потім спить 60 с (вивід, що встиг прийти);
 //  grandchild — запускає онука (режим hold), що успадковує канали, друкує `pid:<PID онука>` і виходить;
 //  hold      — спить 10 с;
-//  tail <файл> — запускає онука (режим tailwait), що успадковує канали, друкує `head` і виходить одразу;
-//  tailwait <файл> — чекає появи сигнального файла (не довше 30 с), потім друкує `tail` і виходить;
+//  tail <файл> [<мс>] — запускає онука (режим tailwait), що успадковує канали, друкує `head` і виходить; без
+//              `<мс>` — одразу, з `<мс>` — коли з'явиться сигнальний файл (не довше 30 с);
+//  tailwait <файл> [<мс>] — чекає появи сигнального файла (не довше 30 с), спить `<мс>` (типово 0), друкує `tail`;
 //  code7     — код виходу 7.
 //
 // Копія під ім'ям `taskkill.exe` (будь-який регістр) режиму не розбирає: пише маркер `taskkill-ran.txt` поруч із
@@ -26,6 +27,14 @@
 // (див. код); pid онука — `grandchild-pid.txt`.
 
 use std::io::Write;
+
+/// Чекає появи сигнального файла не довше 30 с.
+fn wait_for(signal: &std::path::Path) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !signal.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
 
 fn json_array(items: &[String]) -> String {
     serde_json::to_string(items).unwrap()
@@ -137,14 +146,15 @@ fn main() {
                 .args(rest)
                 .spawn()
                 .unwrap();
+            if rest.len() > 1 {
+                wait_for(std::path::Path::new(&rest[0]));
+            }
             writeln!(out, "head").unwrap();
         }
         "tailwait" => {
-            let signal = std::path::PathBuf::from(&rest[0]);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-            while !signal.exists() && std::time::Instant::now() < until {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
+            wait_for(std::path::Path::new(&rest[0]));
+            let ms = rest.get(1).map_or(0, |m| m.parse::<u64>().unwrap());
+            std::thread::sleep(std::time::Duration::from_millis(ms));
             writeln!(out, "tail").unwrap();
         }
         "code7" => {

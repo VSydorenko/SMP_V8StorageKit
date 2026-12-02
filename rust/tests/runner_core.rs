@@ -265,6 +265,48 @@ fn tail_written_right_after_the_ceiling_within_the_exit_grace_is_kept() {
     );
 }
 
+/// Той самий хвіст, але через production `runner::exec` — з його `EXIT_GRACE` (#187). Раннер виходить за сигналом
+/// за `LEAD` до стелі, онук дописує хвіст через `AFTER_EXIT` після того самого сигналу: хвіст приходить після стелі
+/// (`AFTER_EXIT > LEAD`), але до `вихід + EXIT_GRACE`. Запас у кожен бік — `AFTER_EXIT - LEAD` і
+/// `EXIT_GRACE - AFTER_EXIT`, по 400 мс за `EXIT_GRACE` = 1 с. Мутація `EXIT_GRACE = Duration::ZERO` дочитує лише
+/// до стелі — хвоста немає, тест червоний. Скорочення `EXIT_GRACE` нижче `AFTER_EXIT` тест теж зупиняє — це і є
+/// захищене значення.
+#[test]
+fn tail_after_the_ceiling_is_kept_by_the_production_exit_grace() {
+    const CEILING: Duration = Duration::from_millis(1500);
+    const LEAD: Duration = Duration::from_millis(200);
+    const AFTER_EXIT: Duration = Duration::from_millis(600);
+    let tmp = TempDir::new("tail-prod");
+    let signal = tmp.0.join("go.txt");
+    let started = std::time::Instant::now();
+    let writer = {
+        let signal = signal.clone();
+        std::thread::spawn(move || {
+            while started.elapsed() < CEILING - LEAD {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::fs::write(&signal, "go").unwrap();
+        })
+    };
+    let ms = AFTER_EXIT.as_millis().to_string();
+    let a: Vec<&OsStr> = vec![OsStr::new("tail"), signal.as_os_str(), OsStr::new(&ms)];
+    let res = runner::exec(Path::new(FAKE), Path::new("."), &a, Some(CEILING));
+    let elapsed = started.elapsed();
+    writer.join().unwrap();
+    let out = res.unwrap_or_else(|e| panic!("очікувався Ok (раннер вийшов до стелі), а не {e:?}"));
+    assert_eq!(out.exit_code, 0);
+    assert!(out.stdout.contains("head"), "{:?}", out.stdout);
+    assert!(
+        elapsed > CEILING,
+        "контроль: дочитування закінчилось до стелі ({elapsed:?}) — хвіст не пройшов би після неї"
+    );
+    assert!(
+        out.stdout.contains("tail"),
+        "хвіст після стелі в межах EXIT_GRACE загублено: {:?}",
+        out.stdout
+    );
+}
+
 #[test]
 fn missing_runner_is_not_found() {
     let err = runner::exec(
