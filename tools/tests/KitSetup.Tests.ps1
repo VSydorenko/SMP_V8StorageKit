@@ -1,12 +1,11 @@
 #Requires -Version 7
 # kit-setup: ідемпотентність, звіт про settings.json (лише читання; рішення власника 2026-11-23: права не
-# автоматизуються), -DryRun без запису (оригінал — agent-kit 0.9.1 tests/kit-setup.test.mjs). Справжній
-# kit.ps1 підпроцесом на синтетичному git-репо в TestDrive: — за зразком SessionBoard.Tests.ps1.
+# автоматизуються), -DryRun без запису (оригінал — agent-kit 0.9.1 tests/kit-setup.test.mjs). Чорна скринька
+# через bin/kit.exe копії kit (фальшивий pwsh у PATH, ADR-0027 п. 3) на синтетичному git-репо в TestDrive:.
 Describe 'kit-setup — підключення проєкту' {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
-        $script:KitProcess = Join-Path (Split-Path $script:Kit -Parent) 'kit.ps1'
         $script:Files = @('.gitignore', '.agents/kit.profile.json', '.worktreeinclude')
         $script:NoFiles = @('-NoGitignore', '-NoProfile', '-NoWorktreeInclude')
 
@@ -19,10 +18,8 @@ Describe 'kit-setup — підключення проєкту' {
         }
         function script:Invoke-Setup {
             param([string]$Repo, [string[]]$Arguments = @())
-            Push-Location $Repo
-            try { $out = & pwsh -NoProfile -File $script:KitProcess kit-setup @Arguments 2>&1 | Out-String; $code = $LASTEXITCODE }
-            finally { Pop-Location }
-            [pscustomobject]@{ Code = $code; Out = $out }
+            $r = Invoke-KitExeProcess -Kit $script:Kit -WorkDir $Repo -Command 'kit-setup' -Arguments $Arguments
+            [pscustomobject]@{ Code = $r.ExitCode; Out = ((@($r.Out) + @($r.Err)) -join "`n") + "`n" }
         }
         function script:Get-Hashes {
             param([string]$Repo)

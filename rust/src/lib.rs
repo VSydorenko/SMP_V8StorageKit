@@ -9,6 +9,7 @@ pub mod ceiling;
 pub mod check;
 
 // Розбір сирих аргументів команди — та сама форма, що `ConvertFrom-KitArguments` (tools/lib/KitCli.psm1).
+pub mod changelog;
 pub mod cli;
 pub mod config;
 // `kit doc` і `kit review-pack`: команди процесу (ADR-0027 п. 3).
@@ -16,7 +17,10 @@ pub mod doc;
 pub mod gh;
 pub mod git;
 pub mod hooks;
+// `kit kit-setup`: підключення проєкту до процесу (ADR-0027 п. 3).
+pub mod kit_setup;
 pub mod markdown;
+pub mod ojson;
 // `kit install-hooks`: хуки захисту storage/* у репозиторій-споживач.
 pub mod install_hooks;
 // Безпечний шлях роботи й єдине місце рекурсивного видалення тек (ADR-0023 п. 1).

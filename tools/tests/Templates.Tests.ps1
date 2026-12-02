@@ -132,7 +132,7 @@ Describe 'templates/settings.json — дозволи споживача' -Tag 'D
             $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
             Push-Location $repo
             try {
-                $out = & pwsh -NoProfile -File (Join-Path $script:Root 'tools/kit.ps1') kit-setup -Json -NoGitignore -NoProfile -NoWorktreeInclude 2>&1 | Out-String
+                $out = & (Join-Path $script:Root 'bin/kit.exe') kit-setup -Json -NoGitignore -NoProfile -NoWorktreeInclude 2>&1 | Out-String
                 $LASTEXITCODE | Should -Be 0 -Because $out
             } finally { Pop-Location }
             $rep = ($out | ConvertFrom-Json).permissions
