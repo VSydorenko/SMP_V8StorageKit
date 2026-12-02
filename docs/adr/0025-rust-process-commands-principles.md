@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-28
 Decided by: architect
-Spec: docs/superpowers/specs/2026-11-28-rust-phase4-process-design.md §5
+Spec: docs/specs/2026-11-28-rust-phase4-process-design.md §5
 Supplements: ADR-0014, ADR-0021
 
 ## Context

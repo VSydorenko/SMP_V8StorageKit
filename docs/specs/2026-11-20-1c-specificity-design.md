@@ -454,4 +454,4 @@ https://github.com/IngvarConsulting/unica/issues/563#issuecomment-7051504122.
 | Уніка | плагін 0.16.0 у кеші; IngvarConsulting/unica #563, #870, #1517, #1339 | 2026-11-20 |
 | раннер | `v8-runner --help` | `v8-runner 0.18.1` з Уніки 0.16.0 |
 | kit | `skills/`, `agents/`, `templates/`, `tools/`, ADR-0004, issue #11, #13, #19–#24, #36–#38 | `main` @ `02ca5b0` |
-| незлита спека `kit tests` | `<feature/test-contour>:docs/superpowers/specs/2026-09-23-test-contour-design.md` (вимоги В1–В8) | гілка `feature/test-contour`, коміт `fcd287f`; замінена цією (ADR-0009) |
+| незлита спека `kit tests` | `<feature/test-contour>:docs/specs/2026-09-23-test-contour-design.md` (вимоги В1–В8) | гілка `feature/test-contour`, коміт `fcd287f`; замінена цією (ADR-0009) |

@@ -8,8 +8,8 @@
     "mode": "worktree"
   },
   "docs": {
-    "specs": "docs/superpowers/specs",
-    "plans": "docs/superpowers/plans",
+    "specs": "docs/specs",
+    "plans": "docs/plans",
     "docs": "docs"
   },
   "research": {

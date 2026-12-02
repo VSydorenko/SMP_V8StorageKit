@@ -1,4 +1,4 @@
-# SDD ledger — plan: docs/superpowers/plans/2026-11-28-rust-phase4-r0-foundation.md
+# SDD ledger — plan: docs/plans/2026-11-28-rust-phase4-r0-foundation.md
 Ruling (task 0): ваги задач — preflight.md контролера без Opus-скану: парсери 3 і 4 читають власні файли плагіна й репозиторію без межі довіри, тож standard, не risky; 8 — risky — ціна помилки: зайвий раунд рев'ю — вплив на спеку: немає
 Task 0: dispatched (base bdaf02ca7c91610cec70d0aff68346aff71644bd; model sonnet; weight trivial)
 Window (task 0): open bdaf02ca7c91610cec70d0aff68346aff71644bd at 2026-11-28T07:05:32.993Z; report 0 — dispatch

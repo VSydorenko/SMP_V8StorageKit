@@ -2,7 +2,7 @@
 
 Status: accepted 2026-11-28
 Decided by: architect
-Spec: docs/superpowers/specs/2026-11-28-rust-phase4-process-design.md §5.8
+Spec: docs/specs/2026-11-28-rust-phase4-process-design.md §5.8
 Supplements: ADR-0020 (простір імен `v8storagekit.tests`)
 
 ## Context

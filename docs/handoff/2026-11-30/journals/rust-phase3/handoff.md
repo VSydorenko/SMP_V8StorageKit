@@ -5,9 +5,9 @@
 
 ## Закомічено й злито в `main`
 
-- Спека фази 3 `docs/superpowers/specs/2026-11-28-rust-phase3-storage-design.md`, ADR-0023, терміни глосарію — PR #155.
-- План B1 «Основа» `docs/superpowers/plans/2026-11-28-rust-phase3-b1-foundation.md` (прийнято) і ADR-0024 — PR #174.
-- План B2 «`install-hooks`, `supply-marker`» `docs/superpowers/plans/2026-11-28-rust-phase3-b2-hooks-supply-marker.md`
+- Спека фази 3 `docs/specs/2026-11-28-rust-phase3-storage-design.md`, ADR-0023, терміни глосарію — PR #155.
+- План B1 «Основа» `docs/plans/2026-11-28-rust-phase3-b1-foundation.md` (прийнято) і ADR-0024 — PR #174.
+- План B2 «`install-hooks`, `supply-marker`» `docs/plans/2026-11-28-rust-phase3-b2-hooks-supply-marker.md`
   (прийнято; еталон знімати лише на `main` після #152) — PR #175.
 
 ## Закомічено, не злито

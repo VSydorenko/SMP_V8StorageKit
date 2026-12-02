@@ -1,7 +1,7 @@
-# Передача — план docs/superpowers/plans/2026-11-28-rust-phase4-r0-foundation.md
+# Передача — план docs/plans/2026-11-28-rust-phase4-r0-foundation.md
 
 Checkout <корінь репо>\.worktrees\164-r0-foundation, гілка issue-164-r0-foundation, HEAD a36c9b4. Журнал: <корінь репо>\.agents\sdd\2026-11-28-rust-phase4-r0-foundation\progress.md — прочитай його перед дією; довіряй йому й git log, а не пам'яті.
-Почни з `sdd init docs/superpowers/plans/2026-11-28-rust-phase4-r0-foundation.md` у цьому checkout (прив'яже план), далі `sdd status`.
+Почни з `sdd init docs/plans/2026-11-28-rust-phase4-r0-foundation.md` у цьому checkout (прив'яже план), далі `sdd status`.
 
 ## Зроблено (1/9)
 - Задача 0: complete (base bdaf02ca) — звірка без розходжень; комітів немає
