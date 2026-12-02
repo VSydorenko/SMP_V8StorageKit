@@ -47,7 +47,7 @@ const HELP_PROFILE: &str = "\
 
 /// Довідка за підкомандою або `None`, якщо такої теми немає.
 pub fn help_topic(topic: &str) -> Option<&'static str> {
-    match topic {
+    match topic.to_lowercase().as_str() {
         "read" => Some(HELP_READ),
         "find" => Some(HELP_FIND),
         "profile" => Some(HELP_PROFILE),
@@ -164,8 +164,14 @@ fn pad_right(s: &str, width: usize) -> String {
 }
 
 /// Як `ConvertTo-DocNumber`: нечисло — NaN.
-fn to_number(v: &str) -> f64 {
-    v.trim().parse::<f64>().unwrap_or(f64::NAN)
+pub fn to_number(v: &str) -> f64 {
+    // .NET `TryParse` не знає `inf`/`nan` у скороченій формі, на відміну від `str::parse`.
+    let t = v.trim();
+    let bare = t.trim_start_matches(['+', '-']).to_ascii_lowercase();
+    if bare == "inf" || bare == "nan" {
+        return f64::NAN;
+    }
+    t.parse::<f64>().unwrap_or(f64::NAN)
 }
 
 fn quote(text: &str) -> String {
@@ -522,14 +528,17 @@ fn profile_missing(key: &str, root: &Path) -> Fail {
 }
 
 fn find(root: &Path, fields: &Fields, pattern: &str, opts: &Options) -> Result<Outcome, Fail> {
-    let kinds: Vec<&str> = match opts.in_kind.as_deref() {
+    // `-In` без урахування регістру (PowerShell: `-notin`, ключі хеш-таблиці).
+    let in_lc = opts.in_kind.as_ref().map(|s| s.to_lowercase());
+    let kinds: Vec<&str> = match in_lc.as_deref() {
         Some(k) if !k.is_empty() => vec![k],
         _ => vec!["specs", "plans", "docs"],
     };
     for k in &kinds {
         if !matches!(*k, "specs" | "plans" | "docs") {
             return Err(Fail::Usage(format!(
-                "-In має бути specs, plans або docs, отримано \"{k}\""
+                "-In має бути specs, plans або docs, отримано \"{}\"",
+                opts.in_kind.as_deref().unwrap_or(k)
             )));
         }
     }
@@ -538,7 +547,7 @@ fn find(root: &Path, fields: &Fields, pattern: &str, opts: &Options) -> Result<O
         "plans" => (&fields.plans, "docs.plans"),
         _ => (&fields.docs, "docs.docs"),
     };
-    let explicit = opts.in_kind.as_deref().is_some_and(|k| !k.is_empty());
+    let explicit = in_lc.as_deref().is_some_and(|k| !k.is_empty());
     let mut dirs: Vec<String> = Vec::new();
     if explicit {
         let (v, name) = field(kinds[0]);
@@ -649,7 +658,7 @@ fn find(root: &Path, fields: &Fields, pattern: &str, opts: &Options) -> Result<O
     }
     if total == 0 {
         let flag = if opts.case_sensitive { "" } else { "i" };
-        let other = if opts.in_kind.as_deref() == Some("docs") {
+        let other = if in_lc.as_deref() == Some("docs") {
             "specs"
         } else {
             "docs"
@@ -740,7 +749,7 @@ fn dispatch(
     } else {
         &[]
     };
-    if cmd == Some("find") {
+    if cmd.is_some_and(|c| c.eq_ignore_ascii_case("find")) {
         if rest.len() != 1 {
             return Err(Fail::Usage("doc find <regex>".to_string()));
         }

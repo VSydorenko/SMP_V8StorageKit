@@ -262,10 +262,7 @@ fn pack(cwd: &Path, a: &Args) -> Result<Packed, Stop> {
     };
     let split_kb: f64 = match &a.split {
         None => 0.0,
-        Some(s) => s
-            .trim()
-            .parse::<f64>()
-            .ok()
+        Some(s) => Some(crate::doc::to_number(s))
             .filter(|v| *v > 0.0)
             .ok_or_else(|| usage_err("-Split має бути додатним числом КБ"))?,
     };
@@ -282,10 +279,17 @@ fn pack(cwd: &Path, a: &Args) -> Result<Packed, Stop> {
     let g = G {
         root: prof.root.clone(),
     };
-    let pr_base = prof
-        .value("pr.base")
-        .filter(|v| !v.is_null())
-        .map_or_else(|| "main".to_string(), profile::ps_string);
+    let pr_base = prof.value("pr.base").map_or_else(
+        || "main".to_string(),
+        // Явний `null` у профілі PowerShell перетворював на порожній рядок: `origin/`.
+        |v| {
+            if v.is_null() {
+                String::new()
+            } else {
+                profile::ps_string(v)
+            }
+        },
+    );
     let upstream = format!("origin/{pr_base}");
     let up_r = g.try_run(&[
         "rev-parse",
@@ -617,7 +621,7 @@ fn display_path(path: &Path, cwd: &Path) -> String {
     let (p, c) = (path.to_string_lossy(), cwd.to_string_lossy());
     let c = c.trim_end_matches(['\\', '/']);
     let under = p.len() > c.len() + 1
-        && p[..c.len()].eq_ignore_ascii_case(c)
+        && p.get(..c.len()).is_some_and(|h| h.eq_ignore_ascii_case(c))
         && matches!(p.as_bytes()[c.len()], b'\\' | b'/');
     if under {
         p[c.len() + 1..].replace('\\', "/")
@@ -652,6 +656,10 @@ pub fn run(cwd: &Path, a: &Args) -> Result<Vec<String>, Stop> {
         line += &format!("; {} влито: його змін немає в пакеті", r.upstream);
     }
     out.push(line);
+    if r.files.is_empty() {
+        // Порожній дифф із -Split: PowerShell-версія падала на `$r.Files[0]` цим самим текстом.
+        return Err(refusal("Index was outside the bounds of the array."));
+    }
     let target = if r.files.len() > 1 {
         format!("{} частини", r.files.len())
     } else {
