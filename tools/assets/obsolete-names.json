@@ -20,6 +20,10 @@
     "tools/kit.ps1": "kit",
     "tools/kit-process.ps1": "kit",
     "kit-scan": "kit-setup -DryRun",
+    "track status": "gh issue list / gh api напряму (скіл v8storagekit:track)",
+    "track spec": "gh issue create напряму (скіл v8storagekit:track)",
+    "track milestone": "gh api repos/{owner}/{repo}/milestones напряму (скіл v8storagekit:track)",
+    "session-cost": "прибрано без заміни",
     "kit build": "unica.run: download з бази агента (.cfe/.cf; make — лише .epf/.erf чи без бази агента)"
   },
   "unicaTools": [

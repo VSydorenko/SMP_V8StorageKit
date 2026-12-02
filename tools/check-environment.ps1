@@ -13,7 +13,7 @@
                       (sync, verify і provision запускають платформу раннером із встановлення
                       Уніки; без неї вони зупиняються). Виняток — kit dump: він бере платформу
                       напряму й без Уніки працює.
-      Процес        — необов'язкове для процесу розробки: gh (pr-gate і track), Node 22
+      Процес        — необов'язкове для процесу розробки: gh (pr-gate), Node 22
                       (сервер скіла visual-companion). Без них решта процесу працює.
       Розробка kit  — без цього не прогнати тести цього репозиторію.
 
@@ -70,7 +70,7 @@ $checks.Add((New-EnvironmentCheck -Name 'Модуль powershell-yaml' -Category
 
 $gh = Get-KitToolAvailability -Name gh
 $checks.Add((New-EnvironmentCheck -Name 'gh (GitHub CLI)' -Category 'Процес' -Ok $gh.Available `
-    -Detail $(if ($gh.Available) { "$($gh.Version) — потрібен для pr-gate і track" } else { $gh.Reason })))
+    -Detail $(if ($gh.Available) { "$($gh.Version) — потрібен для pr-gate" } else { $gh.Reason })))
 
 $node = Get-KitToolAvailability -Name node -MinimumMajor 22
 $checks.Add((New-EnvironmentCheck -Name 'Node 22+' -Category 'Процес' -Ok $node.Available `
@@ -195,7 +195,7 @@ if ($warnings.Count -gt 0) {
     foreach ($w in $warnings) {
         $what = switch ($w.Category) {
             'Розробка kit' { 'не прогнати тести цього репозиторію' }
-            'Процес'       { if ($w.Name -like 'gh*') { 'не працюють pr-gate і track' } else { 'не працює скіл visual-companion' } }
+            'Процес'       { if ($w.Name -like 'gh*') { 'не працює pr-gate' } else { 'не працює скіл visual-companion' } }
             default        { 'неповне робоче місце' }
         }
         Write-Host ("  {0}: {1}" -f $w.Name, $what)

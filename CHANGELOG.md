@@ -26,6 +26,17 @@
 - Кожна зміна, яку мають побачити споживачі (`skills/`, `agents/`, `hooks/`, `tools/`, `bin/`,
   `.claude-plugin/`), піднімає версію в `plugin.json` і додає запис сюди.
 
+## 2.0.22 — 2026-12-02
+
+### Що змінилось
+
+- Команди `track` і `session-cost` прибрано разом з модулями, обгортками `bin/track`, `bin/session-cost` і правилами `track status:*`, `session-cost:*` у `templates/settings.json` (ADR-0027 п. 2, #213). Скіл `v8storagekit:track` кличе `gh` напряму; заміни для `session-cost` немає. `kit-setup` радить прибрати широке правило `track:*` з налаштувань проєкту; `obsolete-names.json` називає заміну для `track status|spec|milestone` і `session-cost`.
+
+### Чекліст оновлення проєкту
+
+- [ ] Прибрати з `.claude/settings.json` проєкту правила `Bash(track status:*)`, `PowerShell(track status:*)`, `Bash(session-cost:*)`, `PowerShell(session-cost:*)` (за згодою людини).
+- [ ] Замінити виклики `track status|spec|milestone` у `CLAUDE.md`, `AGENTS.md`, скілах і документах проєкту на `gh` (скіл `v8storagekit:track`); виклики `session-cost` прибрати.
+
 ## 2.0.21 — 2026-12-02
 
 ### Що змінилось

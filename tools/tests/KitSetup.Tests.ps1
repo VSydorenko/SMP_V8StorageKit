@@ -114,12 +114,12 @@ Describe 'kit-setup — підключення проєкту' {
                 'pwsh -NoProfile -File ~/.claude/hooks/session-start.ps1',
                 'pwsh -NoProfile -File .claude/hooks/session-start.ps1 && pwsh -File tools/own.ps1')
             # ask (D13, перетин за першим токеном): Bash(pr-gate land:*) закриває всі правила pr-gate обох форм;
-            # PowerShell(git push:*) — всі читальні git; Bash(session-cost *) — session-cost.
+            # PowerShell(git push:*) — всі читальні git; Bash(doc *) — doc.
             $script:InputPerms = [ordered]@{
                 allow = @($script:Obsolete.Allow, 'mcp__plugin_unica_unica__unica_view', 'Bash(make test:*)',
                     'mcp__plugin_unica_unica__unica_apply', 'Bash(git push:*)')
                 ask   = @($script:Obsolete.Ask, 'mcp__plugin_unica_unica__unica_run', 'Bash(pr-gate land:*)', 'PowerShell(git push:*)',
-                    'Bash(session-cost *)')
+                    'Bash(doc *)')
                 deny  = @($script:Obsolete.Deny, 'Bash(rm -rf:*)', 'Bash(gitsync:*)', 'Bash(oscript:*)')
             }
             $script:MergeRepo = New-Repo 'merge'
@@ -200,7 +200,7 @@ Describe 'kit-setup — підключення проєкту' {
             $pg.Count | Should -Be 1 -Because $out
             foreach ($rule in 'Bash(pr-gate land:*)', 'PowerShell(pr-gate land:*)', 'Bash(pr-gate open:*)', 'PowerShell(pr-gate ready:*)') { $pg[0] | Should -Match ([regex]::Escape($rule)) }
             $pg[0] | Should -Match 'додавати лише свідомо'
-            Get-ReportLine $out 'на `session-cost`' | Should -Match 'Bash\(session-cost:\*\)'
+            Get-ReportLine $out 'на `doc`' | Should -Match 'Bash\(doc:\*\)'
             # закриті токеном правила pr-gate — не в загальному рядку й не в окремому рядку pr-gate (ADR-0017)
             (Get-ReportLine $out 'немає в allow проєкту, є в шаблоні') | Should -Not -Match 'pr-gate' -Because $out
             Get-ReportLine $out 'відсутні в allow' | Should -BeNullOrEmpty -Because 'pr-gate закрито ask проєкту, окремого рядка немає'

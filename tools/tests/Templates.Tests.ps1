@@ -97,7 +97,7 @@ Describe 'templates/settings.json — дозволи споживача' -Tag 'D
         # Незалежний орієнтир: перелік — літерал тут, а не з kit-setup чи шаблону. Команди процесу —
         # обгортки bin/<команда> (вхід агента); кожна мусить мати рішення: або її правила нижче, або вона
         # свідомо з питанням. Нова команда без рішення, правило без рядка тут (чи навпаки) — червоне.
-        $allowed = @('sdd', 'review-pack', 'doc', 'session-board', 'session-cost', 'track status',
+        $allowed = @('sdd', 'review-pack', 'doc', 'session-board',
             'pr-gate start', 'pr-gate cleanup', 'pr-gate scratch', 'pr-gate open', 'pr-gate ready', 'pr-gate land')
         $withAsk = @('codex-audit', 'kit-setup')   # дії назовні чи зміна налаштувань — з питанням
         $decided = @(@($allowed | ForEach-Object { $_.Split(' ')[0] }) + $withAsk | Sort-Object -Unique -CaseSensitive)

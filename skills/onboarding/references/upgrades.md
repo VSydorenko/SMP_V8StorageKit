@@ -583,3 +583,14 @@
    за згодою людини (звіт `permissions` не називає їх застарілими: файл kit не пише).
 3. **Рядок про процес.** Рядок про процес у `CLAUDE.md` проєкту — **replace** за розділом «Процес розробки»
    `templates/CLAUDE.md` плагіна: рівень задачі обирають за ризиком (мала, середня, велика).
+
+## 2.0.21 → 2.0.22
+
+Команди `track` і `session-cost` прибрано (ADR-0027 п. 2). Скіл `v8storagekit:track` кличе `gh` напряму. У звіт онбордингу:
+
+1. **Правила дозволів.** У `.claude/settings.json` проєкту `Bash(track status:*)`, `PowerShell(track status:*)`,
+   `Bash(session-cost:*)`, `PowerShell(session-cost:*)` і широкі `track:*` — **remove** за згодою людини (kit файл не
+   пише; звіт `permissions` називає широкі `track:*`). Правил немає — нічого робити не треба.
+2. **Виклики команд.** Знайти в `CLAUDE.md`, `AGENTS.md`, скілах і документах проєкту `track status|spec|milestone` —
+   **replace** на `gh` за скілом `v8storagekit:track`; `session-cost` — **remove**. Збіги знаходить
+   `kit-setup -DryRun`, розділ `Obsolete names`. Згадок немає — нічого робити не треба.
