@@ -73,3 +73,26 @@ pub fn kill_tree(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+/// Непорожні рядки виводу `<exe> <args>` (stdout, а коли його немає — stderr), без країв: версії зовнішніх
+/// інструментів (`gh --version`, `node --version`, `pwsh`) для `kit env`. Помилка запуску — текст помилки.
+pub fn output_lines(exe: &std::path::Path, args: &[&str]) -> Result<Vec<String>, String> {
+    let out = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let lines = |bytes: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()
+    };
+    let from_out = lines(&out.stdout);
+    Ok(if from_out.is_empty() {
+        lines(&out.stderr)
+    } else {
+        from_out
+    })
+}

@@ -84,6 +84,11 @@ const ALLOWED_DYNAMIC: &[(&str, &str, &str)] = &[
         "убити дерево процесів на стелі часу: хук старту (session-check) і gh",
     ),
     (
+        "src/proc.rs",
+        "exe",
+        "версія зовнішнього інструмента для kit env (gh, node, pwsh): програма знайдена в PATH",
+    ),
+    (
         "src/gh.rs",
         "&exe",
         "gh для session-board: програма знайдена в PATH",
