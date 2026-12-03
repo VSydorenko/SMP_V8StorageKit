@@ -211,7 +211,8 @@ Linux/macOS дістав би їх без біта виконання, і git м
 
 ```bash
 git add v8storagekit.yaml <ws>/v8project.yaml .gitattributes .gitignore AUTHORS CLAUDE.md
-# .claude/settings.json — лише якщо людина схвалила правки за звітом kit-setup (SKILL.md, розділ 3); тоді окремим
+# .claude/settings.json — лише якщо людина схвалила правки за звітом kit-setup й окремо дозволила запис (SKILL.md,
+# розділ 3); запис іде першим кроком застосування, до цього коміту; тоді окремим
 # `git add .claude/settings.json` після перечитування файла як JSON.
 # <ws>/cf/README.md — ОКРЕМОЮ командою і лише якщо крок 2.4 його створив (у воркспейсі є
 # джерело truth: vendor). Одним списком його додавати не можна: git add з неіснуючим шляхом
