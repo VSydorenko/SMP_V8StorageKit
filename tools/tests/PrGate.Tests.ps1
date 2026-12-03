@@ -466,4 +466,68 @@ Describe 'pr-gate — запобіжники' {
         $c.Out | Should -Match 'bin/kit\.exe: старий відсунуто в kit\.old'
         @(git -C $r.Dir status --porcelain --untracked-files=no) | Should -BeNullOrEmpty
     }
+
+    # watch: рядок PR серії на подію для Monitor. FakeGh зі зміною на другому виклику — контроль, що
+    # вміє впасти: без запам'ятаного стану незмінений PR друкувався б на кожному проході, а без
+    # повторного опитування зміни не було б зовсім.
+    It 'watch: перший прохід — open і підсумок; зміна (draft→ready, conflict) — рівно один новий рядок; незмінений PR — раз; один pr list на прохід' {
+        $dir = Join-Path $TestDrive 'watch1'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $sessions = Join-Path $dir 'sessions.json'
+        [System.IO.File]::WriteAllText($sessions, '{ "a": "feat-a", "b": { "branch": "feat-b", "role": "exec" }, "c": "feat-old" }')
+        $pr = { param($n, $state, $draft, $branch, $sha, $mergeable) [ordered]@{ number = $n; state = $state; isDraft = $draft; headRefName = $branch; headRefOid = $sha; mergeable = $mergeable } }
+        $first = @(
+            (& $pr 1 'OPEN' $false 'feat-a' ('1' * 40) 'MERGEABLE')
+            (& $pr 2 'OPEN' $true 'feat-b' ('2' * 40) 'MERGEABLE')
+            (& $pr 3 'MERGED' $false 'feat-old' ('3' * 40) 'UNKNOWN')
+            (& $pr 4 'OPEN' $false 'other' ('4' * 40) 'MERGEABLE')
+        )
+        $later = @($first[0], (& $pr 2 'OPEN' $false 'feat-b' ('2' * 40) 'CONFLICTING'), $first[2], $first[3])
+        $rules = @(
+            @{ prefix = @('pr', 'list'); times = 1; stdout = (ConvertTo-Json -InputObject $first -Compress) }
+            @{ prefix = @('pr', 'list'); stdout = (ConvertTo-Json -InputObject $later -Compress) }
+        )
+        $w = Invoke-PrGateCmd -Cwd $dir -Arguments @('watch', '-Sessions', $sessions, '-Interval', '1', '-Timeout', '3') -Rules $rules
+        $w.Code | Should -Be 0 -Because $w.Err
+        $lines = @($w.Out -split "`n" | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ })
+        $lines[0..2] | Should -Be @('#1 open ready 1111111', '#2 open draft 2222222', 'watching 2 open PR(s), 1 merged/closed not shown')
+        @($lines | Where-Object { $_ -like '#1 *' }).Count | Should -Be 1 -Because 'незмінений PR не друкується повторно'
+        @($lines | Where-Object { $_ -eq '#2 open ready 2222222 conflict' }).Count | Should -Be 1 -Because 'зміна — рівно один рядок'
+        $lines | Should -Not -Contain '#3 merged ready 3333333' -Because 'старий merged на першому проході мовчить'
+        @($lines | Where-Object { $_ -like '#4 *' }).Count | Should -Be 0 -Because 'гілки немає у файлі сесій'
+        $w.Calls.Count | Should -BeGreaterOrEqual 2 -Because 'друге опитування мало відбутись'
+        @($w.Calls | Where-Object { $_ -notlike 'pr list *' }).Count | Should -Be 0 -Because 'лише gh pr list, без виклику на PR'
+    }
+
+    It 'watch: рівно один фільтр — без жодного й з обома код 2 до виклику gh' {
+        $dir = Join-Path $TestDrive 'watch2'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $rules = @(@{ prefix = @('pr', 'list'); stdout = '[]' })
+        foreach ($a in @(@('watch', '-Timeout', '0'), @('watch', '-Sessions', 'x.json', '-BranchRe', 'x', '-Timeout', '0'))) {
+            $w = Invoke-PrGateCmd -Cwd $dir -Arguments $a -Rules $rules
+            $w.Code | Should -Be 2
+            $w.Err | Should -Match 'рівно один із -Sessions'
+            $w.Calls.Count | Should -Be 0
+        }
+        # Контроль: з одним фільтром — прохід і підсумок.
+        $ok = Invoke-PrGateCmd -Cwd $dir -Arguments @('watch', '-BranchRe', '^feat-', '-Timeout', '0') -Rules $rules
+        $ok.Code | Should -Be 0 -Because $ok.Err
+        $ok.Out | Should -Match 'no matching PRs'
+    }
+
+    It 'watch: збій gh — рядок один раз на причину, цикл триває, відновлення — gh ok і підсумок' {
+        $dir = Join-Path $TestDrive 'watch3'
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $rules = @(
+            @{ prefix = @('pr', 'list'); times = 2; exit = 1; stderr = 'HTTP 502: bad gateway' }
+            @{ prefix = @('pr', 'list'); stdout = '[]' }
+        )
+        $w = Invoke-PrGateCmd -Cwd $dir -Arguments @('watch', '-BranchRe', '^feat-', '-Interval', '1', '-Timeout', '4') -Rules $rules
+        $w.Code | Should -Be 0 -Because $w.Err
+        $lines = @($w.Out -split "`n" | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ })
+        @($lines | Where-Object { $_ -like 'gh failing:*HTTP 502*' }).Count | Should -Be 1 -Because 'та сама причина вдруге не друкується'
+        $lines | Should -Contain 'gh ok'
+        $lines | Should -Contain 'no matching PRs'
+        $w.Calls.Count | Should -BeGreaterOrEqual 3
+    }
 }

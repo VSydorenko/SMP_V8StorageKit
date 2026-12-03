@@ -1749,12 +1749,12 @@ impl S {
             .count();
         let head_now = try_git(&c.checkout, &["rev-parse", "HEAD"]).unwrap_or_default();
         self.say(format!(
-            "report: готово: <PR>, HEAD {}, gates <ok|red: list>, {} розвилок, <M> відхилень",
+            "report: готово: <PR>, HEAD {}, gates <ok|red: list>, {} розвилок (<K> за принципом), <M> відхилень",
             short(&head_now),
             p.rulings.len() + forks
         ));
         self.say(format!(
-            "  ({} рішень + {forks} задач із розвилкою; заповни <PR>, gates і <M> відхилень)",
+            "  ({} рішень + {forks} задач із розвилкою; заповни <PR>, gates, <K> за принципом і <M> відхилень)",
             p.rulings.len()
         ));
         self.next("pr-gate open -Title \"…\" -BodyFile <тіло PR із розділом Rulings>");

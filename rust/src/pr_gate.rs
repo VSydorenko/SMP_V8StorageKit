@@ -15,10 +15,10 @@
 //
 // Виклик `gh` — лише через модуль `gh`, `git` — лише через модуль `git` (запобіжники крейта).
 
-use crate::{gh, git, path_safety, profile, sdd};
+use crate::{gh, git, path_safety, profile, sdd, session_board};
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -40,10 +40,12 @@ pub const USAGE: &str = r##"pr-gate <крок> …   <pr> типово — PR п
   pr-gate scratch add [<ref>]  одноразове відокремлене worktree; друкує лише шлях
   pr-gate scratch rm <шлях>    прибрати його (лише дерева, зроблені scratch add)
   pr-gate cleanup <worktree>   прибрати worktree разом із журналом, видалити його злиту гілку
+  pr-gate watch (-Sessions <ф> | -BranchRe <вираз>) [-Interval <с>=60] [-Timeout <с>]
+                           потік змін стану PR серії, рядок на подію (для Monitor)
   pr-gate help [profile]   кожен крок докладно; поля профілю
 
 Параметри: -MergeableTimeout (land); -Draft -Base -Title -BodyFile (open); -Resume (start);
--Squash -Merge (land).
+-Squash -Merge (land); -Sessions -BranchRe -Interval -Timeout (watch).
 Коди виходу: 0 виконано; 1 збій; 2 помилка виклику; 3 не перевірено (поле профілю, gh відсутній чи
 не залогінений, GitHub ще рахує mergeable)."##;
 
@@ -95,6 +97,16 @@ const DETAIL_USAGE: &str = r##"pr-gate <крок> …
         для перевірок мутацією; відмовляє, коли <worktrees.root>/.scratch не git-ignored; друкує лише шлях
   pr-gate scratch rm <шлях>
         force-видаляє його; відмовляє на будь-яке дерево, якого scratch add не робив
+  pr-gate watch (-Sessions <файл> | -BranchRe <вираз>) [-Interval <с>=60] [-Timeout <с>]
+        рядок на PR серії: "#N <open|merged|closed> <draft|ready> <head7>[ conflict]" (conflict —
+        mergeable CONFLICTING; CI не дивиться: workflow немає). Гілки — файл сесій session-board
+        (JSON { "<сесія>": "<гілка>" | { "branch", "role" } }, читається раз) або вираз над назвою
+        head-гілки — рівно одне з двох. Один виклик gh pr list на прохід. Перший успішний прохід
+        друкує лише open PR і завершується рядком "watching <N> open PR(s), <M> merged/closed not
+        shown" або "no matching PRs" — тиша від старту означає збій; далі — лише змінені рядки
+        (open -> merged теж). Збій gh цикл не зупиняє: перший збій — рядок "gh failing: <причина>"
+        (та сама причина вдруге не друкується), відновлення — "gh ok". Власного кінця немає (зупиняє
+        викликач, напр. Monitor); -Timeout завершує з кодом 0. Профілю не читає
 
 <pr> типово — PR поточної гілки. Нічого не примушує force: ні push, ні видалення гілок.
 Коди виходу: 0 виконано; 1 збій (не зливається, помилка git чи gh, лишився крок land);
@@ -136,6 +148,10 @@ pub struct Opts {
     pub merge: bool,
     pub resume: bool,
     pub mergeable_timeout: Option<String>,
+    pub sessions: Option<String>,
+    pub branch_re: Option<String>,
+    pub interval: Option<String>,
+    pub timeout: Option<String>,
 }
 
 /// Відмова з кодом виходу (1 збій, 2 виклик, 3 не перевірено). `stopped` — збій уже надрукував `land`.
@@ -2526,6 +2542,145 @@ fn land(ctx: &Ctx, pr: &str, method: &str, timeout: f64) -> R<i32> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// watch
+
+const WATCH_FIELDS: &str = "number,state,isDraft,headRefName,headRefOid,mergeable";
+
+/// Число секунд параметра watch: `None` — не задано.
+fn watch_secs(v: Option<&str>, name: &str, min: f64) -> R<Option<f64>> {
+    let Some(v) = v else { return Ok(None) };
+    v.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= min && *n <= 86400.0)
+        .map(Some)
+        .ok_or_else(|| usage_err(format!("{name}: потрібне число секунд від {min} до 86400")))
+}
+
+/// Рядок PR потоку `watch`: стан, draft, голова і конфлікт злиття (CI немає).
+fn watch_line(p: &Value) -> Option<(u64, String)> {
+    let n = p.get("number")?.as_u64()?;
+    let state = p
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    let draft = if p.get("isDraft").and_then(Value::as_bool) == Some(true) {
+        "draft"
+    } else {
+        "ready"
+    };
+    let head = short7(p.get("headRefOid").and_then(Value::as_str).unwrap_or(""));
+    let conflict = if p.get("mergeable").and_then(Value::as_str) == Some("CONFLICTING") {
+        " conflict"
+    } else {
+        ""
+    };
+    Some((n, format!("#{n} {state} {draft} {head}{conflict}")))
+}
+
+/// Потік змін PR серії: перший прохід — open і підсумок, далі лише змінені рядки. Збій gh цикл не
+/// обриває й не мовчить: рядок на нову причину, `gh ok` на відновлення.
+fn watch(cwd: &Path, o: &Opts) -> R<i32> {
+    let matches: Box<dyn Fn(&str) -> bool> = match (o.sessions.as_deref(), o.branch_re.as_deref()) {
+        (Some(f), None) => {
+            let set: HashSet<String> = session_board::session_branches(f)
+                .map_err(|(c, m)| fail(c, format!("watch: -Sessions {f}: {m}")))?
+                .into_iter()
+                .collect();
+            Box::new(move |b| set.contains(b))
+        }
+        (None, Some(re)) => {
+            let r = Regex::new(re).map_err(|e| usage_err(format!("watch: -BranchRe: {e}")))?;
+            Box::new(move |b| r.is_match(b))
+        }
+        _ => {
+            return Err(usage_err(
+                "watch: дай рівно один із -Sessions <файл> або -BranchRe <вираз>",
+            ));
+        }
+    };
+    let interval = watch_secs(o.interval.as_deref(), "-Interval", 1.0)?.unwrap_or(60.0);
+    let until = watch_secs(o.timeout.as_deref(), "-Timeout", 0.0)?
+        .map(|t| Instant::now() + Duration::from_secs_f64(t));
+
+    let mut seen: HashMap<u64, String> = HashMap::new();
+    let mut failing: Option<String> = None;
+    let mut baselined = false;
+    loop {
+        let args = [
+            "pr",
+            "list",
+            "--state",
+            "all",
+            "--limit",
+            "100",
+            "--json",
+            WATCH_FIELDS,
+        ];
+        match gh::run_json(&args, cwd) {
+            Ok(prs) => {
+                if failing.take().is_some() {
+                    say("gh ok");
+                }
+                let mut mine: Vec<(&Value, u64, String)> = prs
+                    .iter()
+                    .filter(|p| matches(p.get("headRefName").and_then(Value::as_str).unwrap_or("")))
+                    .filter_map(|p| watch_line(p).map(|(n, l)| (p, n, l)))
+                    .collect();
+                mine.sort_by_key(|(_, n, _)| *n);
+                let mut open = 0usize;
+                for (p, n, line) in &mine {
+                    let is_open = p.get("state").and_then(Value::as_str) == Some("OPEN");
+                    if is_open {
+                        open += 1;
+                    }
+                    // Базовий прохід мовчить про старі merged/closed: у Monitor кожен рядок — подія.
+                    let quiet = !baselined && !is_open;
+                    if seen.get(n) != Some(line) {
+                        seen.insert(*n, line.clone());
+                        if !quiet {
+                            say(line);
+                        }
+                    }
+                }
+                if !baselined {
+                    baselined = true;
+                    say(&if mine.is_empty() {
+                        "no matching PRs".to_string()
+                    } else {
+                        format!(
+                            "watching {open} open PR(s), {} merged/closed not shown",
+                            mine.len() - open
+                        )
+                    });
+                }
+            }
+            Err(e) => {
+                let why = match e {
+                    gh::GhError::Unavailable(m)
+                    | gh::GhError::Failed(m)
+                    | gh::GhError::BadJson(m) => first_line(&m).to_string(),
+                };
+                if failing.as_deref() != Some(why.as_str()) {
+                    say(&format!("gh failing: {why}"));
+                }
+                failing = Some(why);
+            }
+        }
+        let mut wait = Duration::from_secs_f64(interval);
+        if let Some(u) = until {
+            let now = Instant::now();
+            if now >= u {
+                return Ok(0);
+            }
+            wait = wait.min(u - now);
+        }
+        std::thread::sleep(wait);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // вхід
 
 fn seconds(value: &str) -> R<f64> {
@@ -2559,9 +2714,12 @@ pub fn run(cwd: &Path, pos: &[String], o: &Opts) -> R<i32> {
         });
         return Ok(0);
     }
-    let Some(step) =
-        step.filter(|s| ["start", "open", "ready", "land", "cleanup", "scratch"].contains(s))
-    else {
+    let Some(step) = step.filter(|s| {
+        [
+            "start", "open", "ready", "land", "cleanup", "scratch", "watch",
+        ]
+        .contains(s)
+    }) else {
         return Err(usage_err(match pos.first() {
             Some(s) if !s.is_empty() => format!("невідома підкоманда \"{s}\""),
             _ => "потрібна підкоманда".to_string(),
@@ -2593,6 +2751,14 @@ pub fn run(cwd: &Path, pos: &[String], o: &Opts) -> R<i32> {
     }
     if o.squash && o.merge {
         return Err(usage_err("використай -Squash або -Merge, не обидва"));
+    }
+    if step == "watch" {
+        if let Some(a) = arg {
+            return Err(usage_err(format!(
+                "watch не приймає позиційних аргументів, отримано \"{a}\""
+            )));
+        }
+        return watch(cwd, o);
     }
 
     let prof = profile::Profile::load(cwd).map_err(|e| fail(e.code, e.message))?;
