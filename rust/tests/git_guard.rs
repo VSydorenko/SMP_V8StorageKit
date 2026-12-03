@@ -1317,3 +1317,260 @@ fn recursive_delete_forms_are_caught() {
         assert!(scan_recursive_delete(src).is_empty(), "{name}");
     }
 }
+
+// Четверте правило тієї ж схеми — «кожному виклику `remove_directory` передує перевірка межі» (ADR-0024; Rust-двійник
+// PowerShell-запобіжника PathSafety.Structure, #251): будь-яке використання `remove_directory` (виклик, значення функції; у `use` — без `as`) у rust/src/** поза src/path_safety.rs
+// мусить мати вище в тій самій функції виклик `assert_safe_work_path` чи `assert_build_path`. «Та сама функція» —
+// від найближчого `fn` угорі (вкладені `fn` не розрізняються). Тестові модулі (`#[cfg(test)] mod … { … }`) поза
+// правилом: вони прибирають власні тимчасові теки, створені самим тестом, а не теки користувача.
+// Межа: перевірка, зроблена в функції-викликачі (а не в тій самій), правилом не визнається — тоді виклик
+// переноситься до перевірки або перевірка дублюється; обхід через власну рекурсію — рев'ю.
+
+const BOUNDARY_CHECKS: [&str; 2] = ["assert_safe_work_path", "assert_build_path"];
+
+/// Діапазони (від `{` до `}`) тестових модулів `#[cfg(test)] [#[…]]… [pub[(…)]] mod <ім'я> { … }`. Атрибут на
+/// будь-чому іншому (`use`, `const`, `mod x;`, `fn`) діапазону не дає — інакше він поглинув би наступний прод-код.
+fn test_module_ranges(toks: &[(Tok, usize)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 6 < toks.len() {
+        let attr = punct(toks.get(i), '#')
+            && punct(toks.get(i + 1), '[')
+            && ident(toks.get(i + 2), "cfg")
+            && punct(toks.get(i + 3), '(')
+            && ident(toks.get(i + 4), "test")
+            && punct(toks.get(i + 5), ')')
+            && punct(toks.get(i + 6), ']');
+        if attr {
+            let mut j = i + 7;
+            // Інші атрибути: `#[…]` з вкладеними дужками.
+            while punct(toks.get(j), '#') && punct(toks.get(j + 1), '[') {
+                let mut depth = 0usize;
+                j += 1;
+                while j < toks.len() {
+                    match toks[j].0 {
+                        Tok::Punct('[') => depth += 1,
+                        Tok::Punct(']') => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                j += 1;
+            }
+            if ident(toks.get(j), "pub") {
+                j += 1;
+                if punct(toks.get(j), '(') {
+                    while j < toks.len() && !punct(toks.get(j), ')') {
+                        j += 1;
+                    }
+                    j += 1;
+                }
+            }
+            if ident(toks.get(j), "mod")
+                && matches!(toks.get(j + 1), Some((Tok::Ident(_), _)))
+                && punct(toks.get(j + 2), '{')
+            {
+                let open = j + 2;
+                let mut depth = 0usize;
+                let mut end = toks.len();
+                for (k, (t, _)) in toks.iter().enumerate().skip(open) {
+                    match t {
+                        Tok::Punct('{') => depth += 1,
+                        Tok::Punct('}') => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = k;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                out.push((open, end));
+                i = end;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Використання `remove_directory` без перевірки межі вище в тій самій функції: (рядок, функція). Використання —
+/// будь-яке входження імені поза `use … ;` (виклик, `.map(remove_directory)`, `let f = remove_directory`), не лише
+/// `remove_directory(`. У `use` ім'я допустиме лише без псевдоніма: `… remove_directory as rd` — порушення.
+fn scan_unguarded_remove_directory(src: &str) -> Vec<(usize, String)> {
+    let toks = lex(src);
+    let tests = test_module_ranges(&toks);
+    let mut out = Vec::new();
+    let mut in_use = false;
+    for (i, (t, line)) in toks.iter().enumerate() {
+        match t {
+            Tok::Ident(s) if s == "use" => in_use = true,
+            Tok::Punct(';') => in_use = false,
+            _ => {}
+        }
+        if !matches!(t, Tok::Ident(s) if s == "remove_directory") {
+            continue;
+        }
+        if tests.iter().any(|(a, b)| i > *a && i < *b) {
+            continue;
+        }
+        if in_use {
+            if ident(toks.get(i + 1), "as") {
+                out.push((*line, "use … as (псевдонім ховає виклик)".to_string()));
+            }
+            continue;
+        }
+        let fn_start = toks[..i]
+            .iter()
+            .rposition(|(t, _)| matches!(t, Tok::Ident(s) if s == "fn"))
+            .unwrap_or(0);
+        let guarded = toks[fn_start..i]
+            .iter()
+            .any(|(t, _)| matches!(t, Tok::Ident(s) if BOUNDARY_CHECKS.contains(&s.as_str())));
+        if !guarded {
+            out.push((*line, enclosing_fn(&toks, i)));
+        }
+    }
+    out
+}
+#[test]
+fn remove_directory_is_preceded_by_a_boundary_check() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut violations = Vec::new();
+    let mut calls = 0;
+    for (rel, path) in scope_files(root) {
+        if rel == PATH_SAFETY_MODULE {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        calls += lex(&src)
+            .iter()
+            .filter(|(t, _)| matches!(t, Tok::Ident(s) if s == "remove_directory"))
+            .count();
+        violations.extend(
+            scan_unguarded_remove_directory(&src)
+                .iter()
+                .map(|(l, f)| format!("{rel}:{l} remove_directory у fn {f} без assert_safe_work_path/assert_build_path вище")),
+        );
+    }
+    assert!(
+        calls > 0,
+        "поза path_safety немає жодного remove_directory — сканер сліпий"
+    );
+    assert!(
+        violations.is_empty(),
+        "видалення теки без перевірки межі в тій самій функції:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// Контроль, що вміє впасти: виклик без перевірки — влучення; з перевіркою, у тестовому модулі чи в іншій функції
+/// (перевірка в сусідній `fn`) — по-різному, як описано в правилі.
+#[test]
+fn unguarded_remove_directory_is_caught() {
+    let bad = "fn f(p: &Path) { remove_directory(p).unwrap(); }";
+    assert_eq!(
+        scan_unguarded_remove_directory(bad).len(),
+        1,
+        "без перевірки"
+    );
+    let path_form = "fn f(p: &Path) { path_safety::remove_directory(p)?; }";
+    assert_eq!(
+        scan_unguarded_remove_directory(path_form).len(),
+        1,
+        "шляхова форма"
+    );
+    let wrong_fn =
+        "fn a(p: &Path) { assert_build_path(p, r)?; }\nfn b(p: &Path) { remove_directory(p)?; }";
+    assert_eq!(
+        scan_unguarded_remove_directory(wrong_fn).len(),
+        1,
+        "перевірка в іншій функції"
+    );
+    let after = "fn f(p: &Path) { remove_directory(p)?; assert_safe_work_path(p, r)?; }";
+    assert_eq!(
+        scan_unguarded_remove_directory(after).len(),
+        1,
+        "перевірка після видалення"
+    );
+    let comment = "fn f(p: &Path) { // assert_build_path\n remove_directory(p)?; }";
+    assert_eq!(
+        scan_unguarded_remove_directory(comment).len(),
+        1,
+        "перевірка лише в коментарі"
+    );
+    for (name, src) in [
+        (
+            "assert_safe_work_path",
+            "fn f(p: &Path) { assert_safe_work_path(p, r, x, None, \"d\")?; remove_directory(p)?; }",
+        ),
+        (
+            "assert_build_path",
+            "fn f(p: &Path) { assert_build_path(p, r)?; remove_directory(p)?; }",
+        ),
+        (
+            "тестовий модуль",
+            "#[cfg(test)]\nmod tests { fn t(p: &Path) { let _ = remove_directory(p); } }",
+        ),
+        (
+            "тестовий модуль з allow",
+            "#[cfg(test)]\n#[allow(clippy::unwrap_used)]\nmod tests { fn t(p: &Path) { let _ = remove_directory(p); } }",
+        ),
+        (
+            "імпорт",
+            "use crate::path_safety::remove_directory;\nfn f() {}",
+        ),
+    ] {
+        assert!(scan_unguarded_remove_directory(src).is_empty(), "{name}");
+    }
+    // Після тестового модуля правило знову діє.
+    let after_tests =
+        "#[cfg(test)]\nmod tests { fn t() {} }\nfn f(p: &Path) { remove_directory(p)?; }";
+    assert_eq!(
+        scan_unguarded_remove_directory(after_tests).len(),
+        1,
+        "код після тестового модуля"
+    );
+    // Обходи, знайдені рев'ю: `#[cfg(test)]` не на `mod … {` не ховає прод-код; значення функції й псевдонім — теж використання.
+    for (name, src) in [
+        (
+            "cfg(test) на use, далі прод-модуль",
+            "#[cfg(test)]\nuse crate::x::Y;\nmod prod { fn f(p: &Path) { remove_directory(p)?; } }",
+        ),
+        (
+            "cfg(test) mod x; і прод-функція",
+            "#[cfg(test)]\nmod tests;\nfn prod(p: &Path) { remove_directory(p)?; }",
+        ),
+        (
+            "значення функції",
+            "fn f(v: &[PathBuf]) { v.iter().for_each(remove_directory); }",
+        ),
+        (
+            "присвоєння значення",
+            "fn f(p: &Path) { let g = remove_directory; g(p); }",
+        ),
+        (
+            "псевдонім у use",
+            "use crate::path_safety::remove_directory as rd;\nfn f(p: &Path) { rd(p); }",
+        ),
+        (
+            "псевдонім у списку use",
+            "use crate::path_safety::{assert_build_path, remove_directory as rd};\nfn f() {}",
+        ),
+    ] {
+        assert_eq!(scan_unguarded_remove_directory(src).len(), 1, "{name}");
+    }
+    // Значення функції після перевірки — дозволене; імпорт у списку без псевдоніма — не використання.
+    for src in [
+        "fn f(v: &[PathBuf], r: &Path) { assert_build_path(r)?; v.iter().for_each(remove_directory); }",
+        "use crate::path_safety::{assert_build_path, remove_directory};\nfn f() {}",
+    ] {
+        assert!(scan_unguarded_remove_directory(src).is_empty(), "{src}");
+    }
+}
