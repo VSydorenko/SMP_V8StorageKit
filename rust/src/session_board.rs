@@ -259,6 +259,13 @@ fn top_level_keys(text: &str) -> Vec<String> {
     keys
 }
 
+/// Гілки файлу сесій для `pr-gate watch`: той самий розбір, що в таблиці; помилка — (код, текст).
+pub fn session_branches(file: &str) -> Result<Vec<String>, (i32, String)> {
+    read_sessions(file)
+        .map(|l| l.into_iter().map(|s| s.branch).collect())
+        .map_err(|f| (f.code, f.message))
+}
+
 fn read_sessions(file: &str) -> Result<Vec<Session>, Fail> {
     let path = Path::new(file);
     if !path.is_file() {
