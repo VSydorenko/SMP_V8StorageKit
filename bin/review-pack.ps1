@@ -9,7 +9,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     $kitArgs.Add($a)
 }
 # kit.exe не запустився (немає поруч, заблокований антивірусом, не застосунок) — не тихий код 0 від
-# `exit $LASTEXITCODE` із застарілого значення, а код 2 (помилка виклику, tools/lib/KitCli.psm1) і рядок
+# `exit $LASTEXITCODE` із застарілого значення, а код 2 (помилка виклику, ADR-0014) і рядок
 # `<команда>: ERROR …` у stderr. Код запущеного kit.exe проходить як є.
 $kitName = [IO.Path]::GetFileNameWithoutExtension($PSCommandPath)
 $global:LASTEXITCODE = $null

@@ -176,16 +176,19 @@ if ($Serial -or $Only.Count -gt 0) {
 }
 
 # --- Гілка паралельного прогону -----------------------------------------------------
-Import-Module "$PSScriptRoot/../lib/PathSafety.psm1" -Force
-
 $repoRoot    = Split-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -Parent
 $buildRoot   = Join-Path $repoRoot 'build'
 $testRunRoot = Join-Path $buildRoot 'test-run'
 
 # Робоча тека перестворюється щоразу — build/ у .gitignore, спільне дерево не бруднимо.
 # build/ — корінь власності: його можна винести за посилання, а test-run під ним — ні.
-Assert-SafeWorkPath -Path $testRunRoot -MustBeUnder $buildRoot -RepoRoot $repoRoot -OwnedRoot $buildRoot -Description 'робоча тека паралельного прогону tools/tests'
-Remove-KitDirectory -Path $testRunRoot
+# Видалення рекурсивне, тож test-run не може бути посиланням: Remove-Item не мусить зачепити ціль посилання.
+if (Test-Path -LiteralPath $testRunRoot) {
+    if ((Get-Item -LiteralPath $testRunRoot -Force).LinkType) {
+        throw "робоча тека паралельного прогону '$testRunRoot' є посиланням — відмовляюсь видаляти; приберіть посилання"
+    }
+    Remove-Item -LiteralPath $testRunRoot -Recurse -Force
+}
 New-Item -ItemType Directory -Path $testRunRoot -Force | Out-Null
 
 $workerCount = if ($Workers -gt 0) { $Workers } else { [Math]::Max(2, [Math]::Min(8, [Environment]::ProcessorCount - 4)) }

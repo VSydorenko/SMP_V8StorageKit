@@ -45,9 +45,10 @@ BeforeAll {
     # репозиторії-контролі, який мусить її провалити.
     function script:Get-KitWrapperProblems([string]$Root) {
         $problems = [System.Collections.Generic.List[string]]::new()
-        $listFile = Join-Path $Root 'tools/commands/process-commands.txt'
-        $names = @(Get-Content -LiteralPath $listFile -Encoding UTF8 |
-            ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+        # Команди процесу — усе, що має обгортку в bin/ (bash без розширення чи .ps1); kit.exe — вхід, не обгортка.
+        $names = @(Get-ChildItem -LiteralPath (Join-Path $Root 'bin') -File |
+            Where-Object { $_.Extension -in '', '.ps1' -and $_.Name -ne 'kit.exe' } |
+            ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) } | Sort-Object -Unique)
 
         # Режим з індексу і з HEAD. Обидва: `git commit --only -- bin/<ім'я>` на Windows
         # (core.filemode=false) бере режим із робочого дерева й комітить 100644, навіть коли в
@@ -210,7 +211,7 @@ BeforeAll {
         return , $problems.ToArray()
     }
 
-    # Команда процесу — кожна обгортка bin/<ім'я>.ps1: перенесені на Rust модуля .psm1 і рядка в process-commands.txt не мають (#231).
+    # Команда процесу — кожна обгортка bin/<ім'я>.ps1.
     function script:Get-KitProcessCommandNames([string]$Root) {
         return @(Get-ChildItem -LiteralPath (Join-Path $Root 'bin') -Filter '*.ps1' -File | ForEach-Object BaseName)
     }
@@ -234,7 +235,7 @@ BeforeAll {
     function script:Get-KitCommandUsageProblems([string]$Root, [string]$PluginRoot = $Root) {
         $problems = [System.Collections.Generic.List[string]]::new()
         $names = Get-KitProcessCommandNames $PluginRoot
-        if (-not $names) { return , @('немає жодної команди в process-commands.txt') }
+        if (-not $names) { return , @('немає жодної обгортки команди процесу в bin/') }
         $cmdRe = '^(?:' + (($names | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?:\s|$)'
         $files = [System.Collections.Generic.List[object]]::new()
         $skills = Join-Path $Root 'skills'
@@ -374,15 +375,14 @@ BeforeAll {
 
 Describe 'Обгортки команд процесу в bin/' -Tag 'Docs' {
     # Без кутових дужок у назві: Pester читає <…> у назві It як шаблон підстановки.
-    It 'кожна команда з process-commands.txt має bin/ІМ''Я і bin/ІМ''Я.ps1, bash-обгортки — 100755 в індексі й HEAD' {
+    It 'кожна обгортка команди процесу має пару bin/ІМ''Я і bin/ІМ''Я.ps1, bash-обгортки — 100755 в індексі й HEAD' {
         $p = Get-KitWrapperProblems $script:PluginRoot
         $p | Should -BeNullOrEmpty -Because ($p -join '; ')
     }
 
     It 'контроль: синтетичний репозиторій з обгорткою 100644 і без .ps1 — перевірка падає' {
         $root = Join-Path $TestDrive 'shape-wrappers'
-        New-Item -ItemType Directory -Path (Join-Path $root 'bin'), (Join-Path $root 'tools/commands') -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $root 'tools/commands/process-commands.txt') -Value "# коментар`nprobe" -Encoding UTF8
+        New-Item -ItemType Directory -Path (Join-Path $root 'bin') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $root 'bin/probe') -Value '#!/usr/bin/env bash' -Encoding UTF8
         git -C $root init -q 2>$null
         git -C $root -c core.filemode=false add bin/probe

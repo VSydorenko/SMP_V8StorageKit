@@ -289,4 +289,136 @@ mod tests {
         assert!(remove_directory(&target.join("keep.txt")).is_err());
         remove_directory(&root.join("absent")).unwrap();
     }
+
+    fn junction(link: &Path, target: &Path) {
+        let st = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(st.status.success(), "{st:?}");
+    }
+
+    #[test]
+    fn refusal_names_the_field_and_never_the_link_target() {
+        let t = tmp("describe");
+        let root = &t.0;
+        let outside = root.join("outside-secret-target");
+        fs::create_dir_all(&outside).unwrap();
+        let repo = root.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let err = assert_safe_work_path(&repo, &repo, &repo, None, "sourceDir").unwrap_err();
+        assert!(err.starts_with("sourceDir "), "{err}");
+        let ws = repo.join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        junction(&ws.join("mid"), &outside);
+        let err =
+            assert_safe_work_path(&ws.join("mid").join("x"), &ws, &repo, None, "поле").unwrap_err();
+        assert!(err.contains(r"'ws\mid'"), "{err}");
+        assert!(!err.contains("outside-secret-target"), "{err}");
+        // Сама ціль видалення — посилання: теж відмова.
+        let err2 = assert_safe_work_path(&ws.join("mid"), &ws, &repo, None, "поле").unwrap_err();
+        assert!(err2.contains("посиланням"), "{err2}");
+        fs::remove_dir(ws.join("mid")).unwrap();
+    }
+
+    #[test]
+    fn links_above_the_scan_start_are_outside_the_rule() {
+        let t = tmp("scanstart");
+        let root = &t.0;
+        let real = root.join("real");
+        fs::create_dir_all(real.join("repo").join("build")).unwrap();
+        // Корінь репозиторію сам за посиланням: правило дивиться від кореня вниз, тож видалення під ним дозволене.
+        let via = root.join("via");
+        junction(&via, &real);
+        let repo = via.join("repo");
+        assert!(
+            assert_safe_work_path(
+                &repo.join("build").join("x"),
+                &repo.join("build"),
+                &repo,
+                None,
+                "тест"
+            )
+            .is_ok()
+        );
+        // Шлях поза репозиторієм: перевіряється від межі, посилання на самій межі й вище правило не чіпає.
+        let outside_repo = root.join("elsewhere");
+        fs::create_dir_all(&outside_repo).unwrap();
+        let boundary_link = outside_repo.join("b");
+        junction(&boundary_link, &real);
+        assert!(
+            assert_safe_work_path(
+                &boundary_link.join("x"),
+                &boundary_link,
+                &repo,
+                None,
+                "тест"
+            )
+            .is_ok()
+        );
+        // Нижче межі посилання — відмова.
+        let err = assert_safe_work_path(
+            &boundary_link.join("repo").join("x"),
+            &outside_repo,
+            &repo,
+            None,
+            "тест",
+        );
+        assert!(err.is_err());
+        fs::remove_dir(&via).unwrap();
+        fs::remove_dir(&boundary_link).unwrap();
+    }
+
+    #[test]
+    fn remove_directory_edge_cases() {
+        let t = tmp("edges");
+        let root = &t.0;
+        // Шлях до файлу — відмова, файл цілий.
+        let f = root.join("f.txt");
+        fs::write(&f, "x").unwrap();
+        assert!(remove_directory(&f).unwrap_err().contains("не тека"));
+        assert!(f.exists());
+        // Тека з атрибутом ReadOnly й прихований ReadOnly-файл у ній.
+        let d = root.join("rodir");
+        let sub = d.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let hidden = sub.join("h.txt");
+        fs::write(&hidden, "x").unwrap();
+        for target in [&hidden, &sub] {
+            let st = std::process::Command::new("cmd")
+                .args(["/c", "attrib", "+r"])
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(st.status.success(), "{st:?}");
+        }
+        let st = std::process::Command::new("cmd")
+            .args(["/c", "attrib", "+h"])
+            .arg(&hidden)
+            .output()
+            .unwrap();
+        assert!(st.status.success(), "{st:?}");
+        remove_directory(&d).unwrap();
+        assert!(!d.exists());
+        // Зайнятий файл: відмова після всіх спроб, тека ціла.
+        let busy = root.join("busy");
+        fs::create_dir_all(&busy).unwrap();
+        let held = busy.join("x.txt");
+        fs::write(&held, "x").unwrap();
+        let handle = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&held)
+                .unwrap()
+        };
+        let err = remove_directory(&busy).unwrap_err();
+        assert!(err.contains("не вдалося після 5 спроб"), "{err}");
+        assert!(busy.exists());
+        drop(handle);
+        remove_directory(&busy).unwrap();
+    }
 }

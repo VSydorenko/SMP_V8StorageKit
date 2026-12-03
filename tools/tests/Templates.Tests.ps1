@@ -141,7 +141,6 @@ Describe 'templates/settings.json — дозволи споживача' -Tag 'D
         }
     }
     It 'зміст шаблону (ADR-0017): 8 правил команд в ask, pr-gate open/ready/land в allow, без pr-gate:*, без застарілих імен Уніки (тест (7))' {
-        Import-Module (Join-Path $script:Root 'tools/lib/KitCli.psm1') -Force
         $s = Get-Content -LiteralPath (Join-Path $script:Root 'templates/settings.json') -Raw | ConvertFrom-Json
         $ask = @($s.permissions.ask)
         $askCommands = @('git push', 'gh pr create', 'gh pr merge', 'gh release') | ForEach-Object { "Bash($_`:*)"; "PowerShell($_`:*)" }

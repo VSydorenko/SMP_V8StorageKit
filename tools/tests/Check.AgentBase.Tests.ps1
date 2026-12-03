@@ -16,7 +16,7 @@ Describe 'kit check — інваріанти репозиторію-спожив
         # Тег знахідки ('agent-base-required') у Write-Host не друкується — лише Message
         # (той самий факт, що вже задокументовано нижче для 'build-artifacts'): підставою для
         # асерції править фраза з повідомлення. 'v8storagekit:infobase-agent' у виводі 'kit check' зустрічається
-        # лише в ЦЬОМУ повідомленні (перевірено grep по tools/lib/ і tools/commands/ у контексті
+        # лише в ЦЬОМУ повідомленні (перевірено grep по rust/src у контексті
         # виконання check) — підміна 'agent-base-required', яка інакше НІКОЛИ не з'явиться в
         # Output і зробила б обидва тести (і позитивний, і негативний) хибними без різниці.
         $r.Output | Should -BeLike '*v8storagekit:infobase-agent*'

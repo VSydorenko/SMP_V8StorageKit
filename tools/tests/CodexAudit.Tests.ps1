@@ -9,7 +9,10 @@
 Describe 'codex-audit — зелений лише з доказом читання' {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
-        $script:Exe = Get-KitExe -Kit (Copy-KitTools -Root (Join-Path $TestDrive 'plugin'))
+        $kit = Copy-KitTools -Root (Join-Path $TestDrive 'plugin')
+        $script:Exe = Get-KitExe -Kit $kit
+        # Фальшивий pwsh.exe першим у PATH лишає маркер: команда, що запустила PowerShell, валить виклик.
+        $script:FakePwsh = Get-KitFakePwsh -Kit $kit
         $script:Repo = Join-Path $TestDrive 'repo'
         $script:Scn = Join-Path $TestDrive 'scn'
         $script:Tmp = Join-Path $TestDrive 'tmp'
@@ -101,6 +104,9 @@ class FakeCodex { static int Main(string[] a) {
                 FAKE_CODEX_ARGS = (Join-Path $script:Scn 'args.txt'); FAKE_CODEX_STDIN = (Join-Path $script:Scn 'stdin.txt')
                 FAKE_CODEX_CWD = (Join-Path $script:Scn 'cwd.txt'); FAKE_CODEX_PID = (Join-Path $script:Scn 'pid.txt')
             } + $Env
+            $envNew.PATH = "$($script:FakePwsh.Bin)$([IO.Path]::PathSeparator)$env:PATH"
+            $envNew.FAKE_PWSH_MARKER = $script:FakePwsh.Marker
+            Remove-Item -LiteralPath $script:FakePwsh.Marker -Force -ErrorAction SilentlyContinue
             $saved = @{}
             foreach ($k in $envNew.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $envNew[$k]) }
             $errFile = Join-Path $script:Scn 'stderr.txt'
@@ -115,6 +121,7 @@ class FakeCodex { static int Main(string[] a) {
                 Pop-Location
                 foreach ($k in $envNew.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
             }
+            if (Test-Path -LiteralPath $script:FakePwsh.Marker) { throw "kit.exe codex-audit запустив pwsh: $(Get-Content -LiteralPath $script:FakePwsh.Marker -Raw)" }
             $runRoot = Join-Path $script:Repo '.agents/private/codex'
             $run = if (Test-Path -LiteralPath $runRoot) { Get-ChildItem -LiteralPath $runRoot -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1 } else { $null }
             [pscustomobject]@{

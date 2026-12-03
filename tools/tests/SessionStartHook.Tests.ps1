@@ -2,7 +2,7 @@
 # Хук SessionStart плагіна — прихована підкоманда `kit.exe session-start` (ADR-0014).
 # Тести ходять у закомічений bin/kit.exe: копія плагіна Copy-KitTools несе його в bin/, фальшиві плагіни — лише
 # копію bin/kit.exe без tools/ (корінь плагіна для kit.exe — тека над bin/). Хук запускає дочірнім процесом сам себе
-# (`kit.exe session-check`), диспетчера й pwsh не кличе, тож заглушки tools/kit.ps1 немає: стан сховищ у контексті —
+# (`kit.exe session-check`), pwsh не кличе: стан сховищ у контексті —
 # вивід справжнього Rust session-check. Стелю часу й убивство дерева з повільним раннером перевіряє
 # rust/tests/session_start_hook.rs (фальшивий раннер `fake-runner` збирає лише cargo test); відображення коду й
 # виводу в текст — unit-тести kit::session_hook.
@@ -225,7 +225,7 @@ Describe 'kit.exe session-start — хук SessionStart плагіна' -Tag 'Do
         It 'профіль <Name>, який читає ConvertFrom-Json, — профіль читається: правила в контексті' -ForEach @(
             @{ Name = 'з коментарями'; Text = "// профіль`n{ `"v8storagekit`": /* версія */ { `"version`": `"0.1.0`" }, `"x`": `"a // b /* c */`" }" }
         ) {
-            # Еталон — PowerShell-хук до переносу на Rust: він розбирав профіль ConvertFrom-Json (як і KitProfile.psm1).
+            # Еталон — PowerShell-хук до переносу на Rust: він розбирав профіль ConvertFrom-Json.
             { $Text | ConvertFrom-Json } | Should -Not -Throw -Because 'еталон: ConvertFrom-Json приймає цей профіль'
             $dir = New-ProfileProject -Name "profile-lenient-$Name" -ProfileText $Text
             $r = Invoke-Hook -ProjectDir $dir
@@ -314,7 +314,7 @@ class FakePwsh { static int Main(string[] a) {
         }
 
         It 'фальшиві kit.exe і pwsh.exe у PATH і в робочій теці хука не запускаються: дочірній — сам kit.exe хука' {
-            # Копія плагіна з tools/kit.ps1: хук, що знову пішов би в диспетчер, запустив би фальшивий pwsh (маркер).
+            # Хук, що знову запустив би pwsh, лишив би маркер фальшивого pwsh.
             $r = Invoke-Hook -ProjectDir $script:SignalRepo -Env $script:PwshEnv -WorkDir $script:FakeCwd
             $r.ExitCode | Should -Be 0
             $ctx = ($r.Output | ConvertFrom-Json).hookSpecificOutput.additionalContext

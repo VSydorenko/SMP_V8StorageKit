@@ -30,8 +30,7 @@ ADR-0003 узяв для профілю `.agents/kit.profile.json` ті самі
    Читачі одного шару застосовують те саме правило до свого шару: `pr.afterMerge` із профілю на коміті головної
    гілки origin, читання версії хуком (лише проєктний файл).
 5. **Одна реалізація на мову.** Rust — `rust/src/profile.rs` (`apply_namespace`, `project_version`; хук
-   `session_start` кличе їх). PowerShell — `Resolve-KitProfileNamespace` (`KitProfile.psm1`) і
-   `Get-KitProjectVersion` (`KitVersion.psm1`); `sdd`, `pr-gate`, `kit-scan`, `kit-setup` кличуть їх.
+   `session_start` кличе їх). PowerShell-реалізацію прибрано (#268).
 
 ## Why
 

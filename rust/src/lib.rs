@@ -12,6 +12,8 @@ pub mod check;
 // Розбір сирих аргументів команди — та сама форма, що `ConvertFrom-KitArguments` (tools/lib/KitCli.psm1).
 pub mod changelog;
 pub mod cli;
+// `kit codex-audit`: незалежний аудит локальним Codex CLI (#268, ADR-0027 п. 2).
+pub mod codex_audit;
 pub mod config;
 // `kit dump`: дамп живої бази людини в дерево джерела (`truth: dump`/`vendor`).
 pub mod dump;

@@ -91,11 +91,11 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
         }
     }
 
-    It 'кожна команда `kit <команда>` у скілах і шаблонах існує в tools/commands або перенесена на Rust' {
+    It 'кожна команда `kit <команда>` у скілах і шаблонах існує в kit.exe' {
         # Скіл, що кличе неіснуючу команду, — дефект, який користувач побачить лише на «Unknown command» у живій сесії.
-        $commandsDir = (Resolve-Path "$PSScriptRoot/../commands").Path
-        # Команди, перенесені на Rust, модуля .psm1 не мають: їх виконує kit.exe (rust/src/main.rs, print_help).
-        $known = @(Get-ChildItem -LiteralPath $commandsDir -Filter '*.psm1' -File | ForEach-Object BaseName) + @(Get-ChildItem -LiteralPath (Join-Path $commandsDir '../../bin') -Filter '*.ps1' -File | ForEach-Object BaseName) + @('check', 'session-check', 'session-board', 'adopt', 'install-hooks', 'supply-marker', 'verify', 'dump', 'provision', 'sync')
+        # Перелік команд — із самого бінарника (rust/src/main.rs, command_names): другого переліку немає.
+        $exe = (Resolve-Path "$PSScriptRoot/../../bin/kit.exe").Path
+        $known = @(((& $exe -Help) | Where-Object { $_ -like 'команди: *' }) -replace '^команди: ', '' -split ', ')
         $known.Count | Should -BeGreaterThan 5 -Because 'контроль: перелік команд не порожній'
         $templatesDir = (Resolve-Path "$PSScriptRoot/../../templates").Path
         $files = @($script:SkillDocs | ForEach-Object { [pscustomobject]@{ Rel = "skills/$($_.Rel)"; Text = $_.Text } }) +
@@ -107,7 +107,7 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
             if ($f.Rel -like '*upgrades.md') { continue }
             foreach ($m in [regex]::Matches($f.Text, '(?m)(?:^\s*|`)kit\s+([a-z][a-z0-9-]+)')) {
                 $seen++
-                $known | Should -Contain $m.Groups[1].Value -Because "у $($f.Rel) викликано kit $($m.Groups[1].Value), а ні tools/commands/$($m.Groups[1].Value).psm1, ні переносу на Rust немає"
+                $known | Should -Contain $m.Groups[1].Value -Because "у $($f.Rel) викликано kit $($m.Groups[1].Value), якої немає в переліку команд kit.exe"
             }
         }
         $seen | Should -BeGreaterThan 5 -Because 'контроль: пошук мусить знаходити виклики'
@@ -127,7 +127,7 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
     }
 
     Context 'infobase-agent — цитати зупинок' {
-        It 'кожна фраза зупинки, процитована в розділі «Штатні зупинки», існує дослівно в коді kit (rust/src, tools/commands, tools/lib)' {
+        It 'кожна фраза зупинки, процитована в розділі «Штатні зупинки», існує дослівно в коді kit (rust/src)' {
             $t = Skill 'infobase-agent'
             $m = [regex]::Match($t, '(?ms)^## 4\. Штатні зупинки\s*$(.*?)(?=^## )')
             $m.Success | Should -BeTrue -Because 'розділ «## 4. Штатні зупинки» має бути у скілі infobase-agent'
@@ -138,9 +138,7 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
             }
             @($quotes).Count | Should -BeGreaterThan 10 -Because 'розділ має містити цитати зупинок у формі «- `текст`»'
             $toolsDir = (Resolve-Path "$PSScriptRoot/..").Path
-            $code = (Get-ChildItem -LiteralPath $toolsDir -Recurse -Filter '*.psm1' |
-                Where-Object { $_.DirectoryName -match '[\\/](commands|lib)$' } |
-                ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"
+            $code = ''
             # Тексти зупинок живуть у Rust (rust/src, зокрема provision.rs і platform.rs): рядкові літерали з продовженням \ + новий рядок.
             $rust = (Get-ChildItem -LiteralPath (Join-Path $toolsDir '../rust/src') -Recurse -Filter '*.rs' |
                 ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"

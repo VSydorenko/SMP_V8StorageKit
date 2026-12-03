@@ -347,19 +347,20 @@ function New-KitClientWorkspaces {
 function Invoke-KitCommand {
     <#
     .SYNOPSIS
-        Спільний виклик kit.ps1 підпроцесом — та сама форма, що вже стояла в одинадцяти
-        файлах тестів (Invoke-Check, Invoke-Sync, Invoke-Provision, ...).
+        Спільний виклик bin/kit.exe копії плагіна підпроцесом: одна форма для всіх E2E-тестів набору
+        (Invoke-Check, Invoke-Sync, Invoke-Provision, ...).
     .DESCRIPTION
-        Один спільний виклик прибирає дублювання
-        локальних обгорток, але робить його ЄДИНОЮ точкою відмови всіх E2E-тестів набору —
-        якби він тихо ковтав ненульовий код виходу, зелено-завжди стали б усі відразу. Тому
-        функція має власний тест (KitFixtures.Tests.ps1), а не лише локальні обгортки, що
-        делегують сюди.
+        Один спільний виклик прибирає дублювання локальних обгорток, але робить його ЄДИНОЮ точкою відмови всіх
+        E2E-тестів набору — якби він тихо ковтав ненульовий код виходу, зелено-завжди стали б усі відразу. Тому
+        функція має власний тест (KitFixtures.Tests.ps1), а не лише локальні обгортки, що делегують сюди.
 
-        -Command і -Repo НЕОБОВ'ЯЗКОВІ: kit.ps1 без команди й без -RepoRoot теж треба вміти
-        покликати (напр., перевірка невідомої команди диспетчера) — токен команди й пара
-        '-RepoRoot <шлях>' додаються до аргументів лише тоді, коли відповідний параметр
-        переданий і непорожній.
+        -Command і -Repo НЕОБОВ'ЯЗКОВІ: kit.exe без команди й без -RepoRoot теж треба вміти покликати (напр.,
+        перевірка невідомої команди) — токен команди й пара '-RepoRoot <шлях>' додаються до аргументів лише тоді,
+        коли відповідний параметр переданий і непорожній.
+
+        Бінарник — із копії Copy-KitTools (bin/kit.exe поруч із tools/), ніколи не `kit` з PATH. Фальшивий
+        pwsh.exe першим у PATH лишає маркер, якщо команда усе ж запустить pwsh: тоді виклик падає, а не мовчки
+        лишається на PowerShell.
     #>
     [CmdletBinding()]
     param(
@@ -373,7 +374,7 @@ function Invoke-KitCommand {
     # Асиметрія свідома, не недогляд: обгортки, які перевели виклик сюди, додавали
     # '-RepoRoot $Repo' БЕЗУМОВНО, а тут — лише якщо $Repo непорожній. Сьогодні різниці
     # немає (жоден виклик не передає порожній -Repo), але контракт відрізняється, і хто
-    # покличе цю функцію без -Repo, отримає kit.ps1 без -RepoRoot узагалі, а не з порожнім
+    # покличе цю функцію без -Repo, отримає kit.exe без -RepoRoot узагалі, а не з порожнім
     # значенням параметра.
     if ($Repo)    { $cmdArgs.Add('-RepoRoot'); $cmdArgs.Add($Repo) }
     foreach ($m in $More) { $cmdArgs.Add($m) }
@@ -390,30 +391,23 @@ function Invoke-KitCommand {
     if ($Command -in @('check', 'session-check') -and (@($More) -notcontains '-RunnerPath')) {
         $cmdArgs.Add('-RunnerPath'); $cmdArgs.Add((Join-Path $PSScriptRoot 'runner/v8-runner.cmd'))
     }
-    if ($Command -in @('check', 'session-check', 'adopt', 'install-hooks', 'supply-marker', 'verify', 'dump', 'provision', 'sync')) {
-        # check, session-check, adopt, install-hooks, supply-marker, verify, dump, provision і sync виконує сам kit.exe: диспетчер їх більше не отримує. Бінарник — із копії Copy-KitTools
-        # (bin/kit.exe поруч із tools/), ніколи не `kit` з PATH. Фальшивий pwsh.exe першим у PATH лишає маркер,
-        # якщо команда усе ж запустить pwsh: тоді виклик падає, а не мовчки лишається на PowerShell.
-        $exe = Get-KitExe -Kit $Kit
-        $fake = Get-KitFakePwsh -Kit $Kit
-        Remove-Item -LiteralPath $fake.Marker -Force -ErrorAction SilentlyContinue
-        $savedPath = $env:PATH; $savedMarker = $env:FAKE_PWSH_MARKER
-        try {
-            $env:PATH = "$($fake.Bin)$([IO.Path]::PathSeparator)$env:PATH"
-            $env:FAKE_PWSH_MARKER = $fake.Marker
-            $out = & $exe @cmdArgs 2>&1 | Out-String
-            $code = $LASTEXITCODE
-        } finally {
-            $env:PATH = $savedPath
-            if ($null -eq $savedMarker) { Remove-Item Env:FAKE_PWSH_MARKER -ErrorAction SilentlyContinue } else { $env:FAKE_PWSH_MARKER = $savedMarker }
-        }
-        if (Test-Path -LiteralPath $fake.Marker) {
-            throw "kit.exe $Command запустив pwsh (маркер $($fake.Marker)): $(Get-Content -LiteralPath $fake.Marker -Raw)"
-        }
-        return [pscustomobject]@{ ExitCode = $code; Output = $out }
+    $exe = Get-KitExe -Kit $Kit
+    $fake = Get-KitFakePwsh -Kit $Kit
+    Remove-Item -LiteralPath $fake.Marker -Force -ErrorAction SilentlyContinue
+    $savedPath = $env:PATH; $savedMarker = $env:FAKE_PWSH_MARKER
+    try {
+        $env:PATH = "$($fake.Bin)$([IO.Path]::PathSeparator)$env:PATH"
+        $env:FAKE_PWSH_MARKER = $fake.Marker
+        $out = & $exe @cmdArgs 2>&1 | Out-String
+        $code = $LASTEXITCODE
+    } finally {
+        $env:PATH = $savedPath
+        if ($null -eq $savedMarker) { Remove-Item Env:FAKE_PWSH_MARKER -ErrorAction SilentlyContinue } else { $env:FAKE_PWSH_MARKER = $savedMarker }
     }
-    $out = & pwsh -NoProfile -File $Kit @cmdArgs 2>&1 | Out-String
-    [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
+    if (Test-Path -LiteralPath $fake.Marker) {
+        throw "kit.exe $Command запустив pwsh (маркер $($fake.Marker)): $(Get-Content -LiteralPath $fake.Marker -Raw)"
+    }
+    [pscustomobject]@{ ExitCode = $code; Output = $out }
 }
 
 function Invoke-KitSyncCli {
@@ -497,7 +491,7 @@ function Invoke-KitExeProcess {
 function Get-KitExe {
     <#
     .SYNOPSIS
-        bin/kit.exe копії Copy-KitTools, до якої належить -Kit (шлях tools/kit.ps1 копії).
+        bin/kit.exe копії Copy-KitTools, до якої належить -Kit (значення, яке повернула Copy-KitTools: шлях bin/kit.exe копії).
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Kit)
@@ -803,43 +797,39 @@ function Set-KitFakeBranchTree {
 function Copy-KitTools {
     <#
     .SYNOPSIS
-        Копія kit.ps1, lib/, commands/, assets/ і templates/githooks у тимчасову теку зі
-        збереженням відносної розкладки — щоб тести запускали справжній диспетчер
-        підпроцесом, не чіпаючи робочої копії плагіна (той самий прийом, що в групах
-        Check.*.Tests.ps1, Kit.Tests.ps1 і Sync.*.Tests.ps1).
+        Копія плагіна (bin/, tools/assets, templates, hooks, …) у тимчасову теку зі збереженням відносної
+        розкладки — щоб тести запускали справжній bin/kit.exe підпроцесом, не чіпаючи робочої копії плагіна.
+    .DESCRIPTION
+        Повертає шлях bin/kit.exe копії: решта фікстур виводить із нього корінь копії (дві теки вгору).
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Root)
 
     $kitRoot = (Resolve-Path "$PSScriptRoot/../../..").Path
-    # tools/assets: sync вантажить звідти стаб tools/assets/empty-extension у
-    # тимчасову ІБ через New-ExtensionInfobase — без копії тут kit.ps1 sync у пісочниці
-    # падає на "Cannot find path ...\tools\assets\empty-extension" ще до звернення до
-    # сховища (живий Integration-прогін це й спіймав).
-    # hooks, skills/storage-rules: хук старту сесії живе в самому плагіні (`bin/kit.exe
-    # session-start`, #51), бере корінь плагіна з теки над bin/ і читає з нього
-    # hooks/communication-rules.md — тож копія плагіна несе hooks/ і bin/kit.exe (нижче);
-    # skills/storage-rules — скіл, на який хук лише вказує (текст не вклеюється).
-    foreach ($rel in 'tools/lib', 'tools/commands', 'tools/assets', 'templates/githooks', 'hooks', 'skills/storage-rules') {
+    # tools/assets: sync вантажить звідти стаб tools/assets/empty-extension у тимчасову ІБ через
+    # New-ExtensionInfobase, codex-audit — схему звіту; без копії тут команда в пісочниці падає ще до
+    # звернення до сховища (живий Integration-прогін це й спіймав).
+    # hooks, skills/storage-rules: хук старту сесії живе в самому плагіні (`bin/kit.exe session-start`, #51),
+    # бере корінь плагіна з теки над bin/ і читає з нього hooks/communication-rules.md — тож копія плагіна несе
+    # hooks/ і bin/kit.exe (нижче); skills/storage-rules — скіл, на який хук лише вказує (текст не вклеюється).
+    foreach ($rel in 'tools/assets', 'templates/githooks', 'hooks', 'skills/storage-rules') {
         $dst = Join-Path $Root $rel
         New-Item -ItemType Directory -Path $dst -Force | Out-Null
         Copy-Item -Path (Join-Path $kitRoot "$rel/*") -Destination $dst -Recurse -Force
     }
-    Copy-Item -LiteralPath (Join-Path $kitRoot 'tools/kit.ps1') -Destination (Join-Path $Root 'tools/kit.ps1') -Force
-    # Обгортки команд процесу: тести кличуть команди процесу тим самим шляхом, що й агент, —
-    # bin/<команда> → tools/kit.ps1.
+    # Обгортки команд процесу: тести кличуть команди процесу тим самим шляхом, що й агент, — bin/<команда> → kit.exe.
     New-Item -ItemType Directory -Path (Join-Path $Root 'bin') -Force | Out-Null
     Copy-Item -Path (Join-Path $kitRoot 'bin/*') -Destination (Join-Path $Root 'bin') -Force
-    # templates/settings.json — еталон звіту kit-setup (Get-KitPluginRoot у підпроцесі резолвиться в цю копію).
+    # templates/settings.json — еталон звіту kit-setup (корінь плагіна резолвиться в цю копію).
     Copy-Item -LiteralPath (Join-Path $kitRoot 'templates/settings.json') -Destination (Join-Path $Root 'templates/settings.json') -Force
-    # .claude-plugin/plugin.json: версію плагіна читають від кореня копії (KitVersion.psm1: kit-scan,
-    # kit-setup) — у цій копії, не в робочій копії плагіна, бо саме копію запускає підпроцес kit.ps1.
+    # .claude-plugin/plugin.json: версію плагіна читають від кореня копії (kit-scan, kit-setup) — у цій копії,
+    # не в робочій копії плагіна, бо саме копію запускає підпроцес.
     New-Item -ItemType Directory -Path (Join-Path $Root '.claude-plugin') -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $kitRoot '.claude-plugin/plugin.json') -Destination (Join-Path $Root '.claude-plugin/plugin.json') -Force
     # CHANGELOG.md: журнал змін плагіна читають хук старту сесії (рядок оновлення), kit-setup і
-    # звіт підключення kit-setup (KitVersion.psm1) — від кореня копії, як і plugin.json вище.
+    # звіт підключення kit-setup — від кореня копії, як і plugin.json вище.
     Copy-Item -LiteralPath (Join-Path $kitRoot 'CHANGELOG.md') -Destination (Join-Path $Root 'CHANGELOG.md') -Force
-    Join-Path $Root 'tools/kit.ps1'
+    Join-Path $Root 'bin/kit.exe'
 }
 
 function Get-KitBashPath {
