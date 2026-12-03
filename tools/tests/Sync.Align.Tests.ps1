@@ -211,7 +211,7 @@ Describe 'kit sync — крок вирівнювання пам''яті ранн
             $r.Output | Should -BeLike '*стан поставки не обчислено:*'
             $r.Output | Should -Not -BeLike '*"op":"push"*'
             (Get-OutLines $r.Output)[-1] | Should -BeLike 'ЗУПИНКА:*'
-            $r.ExitCode | Should -Be 4 -Because 'перше злиття дзеркала base у main конфліктує з вмістом фікстури (у PowerShell-версії злиття було підмінено) — код 4 тут штатний, предмет тесту — крок вирівнювання'
+            $r.ExitCode | Should -BeIn @(0, 4) -Because 'злиття в main тут справжнє (у PowerShell-версії підмінене) і з ексклюзивно відкритим .bin то проходить (0), то ні (4) — виміряно обидва; предмет тесту — крок вирівнювання, а код 4 на збої злиття тримають тести Sync.Merge'
         }
         It 'виняток у другому джерелі не губить ЗУПИНКА першого — друк у finally, виняток летить далі' {
             $script:MockContent = New-KitFakeConfigurationXml -Name 'base'

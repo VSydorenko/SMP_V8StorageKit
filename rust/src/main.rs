@@ -487,8 +487,8 @@ fn verify_command(args: &[String]) -> i32 {
 
 /// `-Ім'я <ціле>` параметра `sync`: ціле число; інакше код 2 (як прив'язка `[int]` у PowerShell-версії).
 fn int_arg(parsed: &cli::Parsed, name: &str) -> Option<i64> {
-    str_arg(parsed, name).map(|v| match v.trim().parse::<i64>() {
-        Ok(n) => n,
+    str_arg(parsed, name).map(|v| match v.trim().parse::<i32>() {
+        Ok(n) => i64::from(n),
         Err(_) => fail(
             sync::COMMAND,
             &format!("-{name}: значення '{v}' не є цілим числом"),
