@@ -540,7 +540,8 @@ Describe 'kit verify — живе сховище: рівні → сховище 
 
         $stop = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $script:Repo -More @('-Workspace', 'SMP_BankExchange_SMB', '-Apply')
         $stop.ExitCode | Should -Not -Be 0 -Because $stop.Output
-        $stop.Output | Should -BeLike '*бракує власника*' -Because $stop.Output
+        # Зупинка «основа vendor, а бази агента немає» (f610e73): kit базу тут не створює, її готує тест нижче.
+        $stop.Output | Should -BeLike "*основа 'base' має truth: vendor, а бази агента немає*" -Because $stop.Output
         . (Join-Path $PSScriptRoot 'fixtures/LiveInfobase.ps1')
         $agentWork = Join-Path $script:Repo 'SMP_BankExchange_SMB/build'
         New-LiveExtensionInfobase -Path (Join-Path $agentWork 'ib') -ExtensionName 'SMP_BankExchange_SMB' `

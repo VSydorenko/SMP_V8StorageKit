@@ -37,10 +37,10 @@ Describe 'kit sync — реальне сховище (перший і повто
         git -C $script:Repo add -A; git -C $script:Repo commit -q -m 'AUTHORS з живого репо; дерево джерела порожнє до першого sync'
 
         # У житті цю базу створює Уніка (vendor-власник — дерево придатне або .dt); у тестах kit Уніки немає, тож передумову готує тест.
-        # До створення: справжній provision на цій фікстурі зупиняється з рецептом «власника немає» й бази не створює.
+        # До створення: справжній provision на цій фікстурі зупиняється («основа vendor, а бази агента немає», f610e73) й бази не створює.
         $stop = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $script:Repo -More @('-Workspace', 'SMP_BankExchange_SMB', '-Apply')
         $stop.ExitCode | Should -Not -Be 0 -Because $stop.Output
-        $stop.Output | Should -BeLike '*бракує власника*' -Because $stop.Output
+        $stop.Output | Should -BeLike "*основа 'base' має truth: vendor, а бази агента немає*" -Because $stop.Output
         # Порожню файлову базу створює сам kit provision — на сусідньому репозиторії з тим самим воркспейсом, де основна
         # конфігурація під truth: storage і дерева ще немає (рецепт (i)): там provision створює базу, а не зупиняється.
         # Готову базу копіюємо у воркспейс цього репозиторію; логіку створення тест не відтворює.
