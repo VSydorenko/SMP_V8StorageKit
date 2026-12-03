@@ -23,13 +23,13 @@ Describe 'kit.exe — вибір команди за іменем' {
         foreach ($name in 'check', 'codex-audit', 'sync', 'sdd') { $r.Output | Should -BeLike "*$name*" }
     }
 
-    It 'sync: -ForVersion і -SkipVersion — числові параметри, а не прапорці: без значення код 2' {
+    It 'sync: -SkipVersion — числовий параметр, а не прапорець: без значення код 2' {
         # Тип параметра доводить поведінка справжньої команди, а не оголошення. Прапорець не вимагав би
-        # значення, а значення-не-число пройшло б тихо.
+        # значення, а значення-не-число пройшло б тихо. (-ForVersion прибрано разом із -DumpPlatform, #284.)
         $exe = Get-KitExe -Kit $script:Kit
-        $out = & $exe sync -RepoRoot $script:Repo -ForVersion 2>&1 | Out-String
+        $out = & $exe sync -RepoRoot $script:Repo -SkipVersion 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 2
-        $out | Should -BeLike '*-ForVersion потребує значення*'
+        $out | Should -BeLike '*-SkipVersion потребує значення*'
     }
 
     It 'sync -SkipVersion abc — помилка перетворення в ціле число, код 2, не тиха конверсія' {
