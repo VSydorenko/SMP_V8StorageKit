@@ -308,7 +308,7 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
             $repo = New-AlignVerifyRepo -Name 'al-push' -Merge
             $r = Invoke-V -Repo $repo -More @('-Ref', 'main')
             $r.Output | Should -BeLike '*Вердикт: equal*'
-            $lines = @(Get-Lines $r.Output | Where-Object { $_ -like '*unica.run {"op":"push"*' -and $_ -notlike 'next: *' })
+            $lines = @(Get-Lines $r.Output | Where-Object { $_ -like '*unica.run {"workspace":"*","op":"push"*' -and $_ -notlike 'next: *' })
             $lines | Should -HaveCount 1
             $lines[0] | Should -BeLike '*"sourceSet":"Alpha_SMB"*'
             $lines[0] | Should -BeLike '*"force":true*'
@@ -327,7 +327,7 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
             $r.ExitCode | Should -Be 1
             $r.Output | Should -BeLike '*втратила шляхи*' -Because 'оригінальна помилка не проковтнута'
             (Get-Ops 'DumpConfigToFiles').Count | Should -Be 1 -Because 'контроль: збій справді після вивантаження'
-            @(Get-Lines $r.Output | Where-Object { $_ -like '*unica.run {"op":"push"*' }) | Should -HaveCount 1
+            @(Get-Lines $r.Output | Where-Object { $_ -like '*unica.run {"workspace":"*","op":"push"*' }) | Should -HaveCount 1
             $r.Output | Should -Not -BeLike '*Вердикт:*'
         }
         It 'крок не залежить від -Ref і вердикту: -Ref = дзеркало (не HEAD) — теж push force' {
@@ -367,7 +367,7 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
             (git -C $repo rev-parse main).Trim() | Should -Not -Be $mainBefore
             $r.ExitCode | Should -Be 4
             $lines = Get-Lines $r.Output
-            $lines[-1] | Should -BeExactly 'next: unica.run {"op":"push","args":{"sourceSet":"Alpha_SMB","force":true},"dryRun":true}'
+            $lines[-1] | Should -BeLike 'next: unica.run {"workspace":"*/Alpha_SMB","op":"push","args":{"sourceSet":"Alpha_SMB","force":true},"dryRun":true}'
         }
         It 'next: — storage-ahead без -Apply: next — повтор verify -Apply' {
             $repo = New-AlignVerifyRepo -Name 'al-next-plain' -Merge
@@ -382,7 +382,7 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
         It '#133: -Ref не поточна гілка — крок push лишається (база вже зрушена), попередження каже, що він вантажить робоче дерево' {
             $repo = New-AlignVerifyRepo -Name 'al-ref-other' -Merge
             $r = Invoke-V -Repo $repo -More @('-Ref', 'storage/Alpha_SMB')
-            $r.Output | Should -BeLike '*unica.run {"op":"push"*' -Because 'verify зрушив базу агента: без кроку вона лишилась би сумішшю'
+            $r.Output | Should -BeLike '*unica.run {"workspace":"*","op":"push"*' -Because 'verify зрушив базу агента: без кроку вона лишилась би сумішшю'
             $r.Output | Should -BeLike "*'storage/Alpha_SMB' не є поточною гілкою*вантажить у базу агента робоче дерево*"
             $control = Invoke-V -Repo $repo -More @('-Ref', 'main')
             $control.Output | Should -Not -BeLike '*не є поточною гілкою*' -Because 'контроль: на поточній гілці попередження немає'
@@ -568,7 +568,7 @@ Describe 'kit verify — живе сховище: рівні → сховище 
         $v = Run @('verify')
         $v.ExitCode | Should -Be 0 -Because $v.Output
         $v.Output | Should -BeLike '*Вердикт: equal*' -Because $v.Output
-        $v.Output | Should -BeLike '*unica.run {"op":"push"*"sourceSet":"SMP_BankExchange_SMB"*"force":true*' -Because $v.Output
+        $v.Output | Should -BeLike '*unica.run {"workspace":"*","op":"push"*"sourceSet":"SMP_BankExchange_SMB"*"force":true*' -Because $v.Output
         $v.Output | Should -Not -BeLike '*"op":"pull"*' -Because $v.Output
         $v.Output | Should -Not -Match '\[-\]'
     }

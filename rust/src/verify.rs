@@ -330,7 +330,7 @@ fn run_inner(
         // сховища, а git — іншу. OnMainBranch — за ПОТОЧНОЮ гілкою, не за -Ref.
         if shifted {
             let on_main = on_main_branch(&root, &ctx.main_branch);
-            let step = align_step(item.src, on_main, &ctx.main_branch, &say);
+            let step = align_step(&ctx.repo_root, item.src, on_main, &ctx.main_branch, &say);
             write_align_step(&step, next, &say);
             let current = current_branch(&root).unwrap_or_default();
             if step.op != AlignOp::Blocked && current != reference {
@@ -421,9 +421,11 @@ fn verify_one(
         user: &storage_user,
         password: src.storage_password.expose(),
     };
+    let root_text = root.to_string_lossy().into_owned();
     let target = Target {
         key: &src.key,
         workspace: &src.workspace,
+        repo_root: &root_text,
         is_extension: src.type_name == "EXTENSION",
     };
     let dump_dir = work_dir.join("dump");

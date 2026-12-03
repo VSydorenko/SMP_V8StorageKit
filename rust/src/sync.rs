@@ -21,8 +21,8 @@ use crate::provision::has_any_file;
 use crate::storage_branch::{self, restore_mirror_step};
 use crate::storage_report::{self, VersionRecord};
 use crate::unica_step::{
-    AlignOp, AlignStep, NextStep, align_step, push_step, write_align_step, write_align_stops,
-    write_stop_lines,
+    AlignOp, AlignStep, NextStep, align_step, push_step, workspace_address, write_align_step,
+    write_align_stops, write_stop_lines,
 };
 use crate::verify::{
     agent_platform, agent_release, installed_runner, platform_version_from_path, source_infobase,
@@ -52,16 +52,22 @@ pub struct Options {
 
 /// Зупинка «розширення ще немає в базі агента»: тимчасової ІБ із заглушкою kit не створює — база агента єдина.
 /// Крок залежить від того, чи є дерево розширення в git.
-fn extension_missing_stop(src: &Source, workspace: &str, platform_reply: &str) -> String {
+fn extension_missing_stop(
+    repo_root: &str,
+    src: &Source,
+    workspace: &str,
+    platform_reply: &str,
+) -> String {
+    let address = workspace_address(repo_root, workspace);
     let next = if has_any_file(Path::new(&src.full_path)) {
         format!(
             "Дерево розширення в git є — завантажте його в базу агента (воркспейс '{workspace}'): {}, потім той самий виклик з \"dryRun\":false; тоді повторіть sync. Звичайний push відповів би no_memory — розширення ще немає в пам'яті раннера.",
-            push_step(&src.key)
+            push_step(&address, &src.key)
         )
     } else {
         format!(
             "Дерева розширення в git ще немає (перше підключення сховища). Спершу (воркспейс '{workspace}'): 1) скіл unica:cfe-init — створити тимчасове розширення-заглушку з іменем '{key}' (ім'я розширення = ім'я набору); 2) {} — спершу так, потім той самий виклик з \"dryRun\":false; 3) прибрати дерево заглушки з робочої копії ('{}') і НЕ комітити його в git — інакше перше злиття дзеркала дасть add/add-конфлікт; потім повторіть sync: розширення вже в базі агента, вивантаження зі сховища піде через заглушку.",
-            push_step(&src.key),
+            push_step(&address, &src.key),
             src.full_path,
             key = src.key
         )
@@ -595,6 +601,7 @@ impl Run<'_> {
         let target = Target {
             key: &src.key,
             workspace: &src.workspace,
+            repo_root: &self.ctx.repo_root,
             is_extension,
         };
         let repo = Repository {
@@ -622,7 +629,12 @@ impl Run<'_> {
                 if !is_extension || !platform::is_extension_not_found(&e) {
                     return Err(e);
                 }
-                return Err(extension_missing_stop(src, &agent.workspace, &e));
+                return Err(extension_missing_stop(
+                    &self.ctx.repo_root,
+                    src,
+                    &agent.workspace,
+                    &e,
+                ));
             }
         };
         let max_version = all.iter().map(|v| v.version).max();
@@ -813,7 +825,13 @@ impl Run<'_> {
         // кинула помилку (помилка летить далі незмінною): інакше база тримала б версію сховища, а git — іншу.
         if shifted {
             let on_main = on_main_branch(&root, &self.ctx.main_branch);
-            let step = align_step(src, on_main, &self.ctx.main_branch, &say);
+            let step = align_step(
+                &self.ctx.repo_root,
+                src,
+                on_main,
+                &self.ctx.main_branch,
+                &say,
+            );
             write_align_step(&step, next, &say);
             acc.align_steps.push(step);
         }

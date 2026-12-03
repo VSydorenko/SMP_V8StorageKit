@@ -131,6 +131,7 @@ pub enum Purpose {
 pub fn recipe(
     source_key: &str,
     workspace: &str,
+    address: &str,
     main_branch: &str,
     state: RecipeState,
     purpose: Purpose,
@@ -163,7 +164,8 @@ pub fn recipe(
     }
     let key_json = serde_json::to_string(source_key).unwrap_or_default();
     let pull = format!(
-        "unica.run {{\"op\":\"pull\",\"args\":{{\"sourceSet\":{key_json},\"force\":true}},\"dryRun\":true}}"
+        "{},\"args\":{{\"sourceSet\":{key_json},\"force\":true}},\"dryRun\":true}}",
+        crate::unica_step::run_head(address, "pull")
     );
     format!(
         "{head}на гілці {main_branch} (HEAD = {main_branch}, дерево чисте) спершу видаліть теку <шлях набору {source_key}>/Ext/ParentConfigurations/ цілою (вона вся поза git; kit нічого не видаляє — видаляє людина чи агент), далі повний pull цього набору: {pull} (спершу так, потім той самий виклик з \"dryRun\":false; Уніка спитає людину про перезапис бази origin — це очікувано) → kit supply-marker -Workspace {workspace} -Source {source_key} -Apply. Після повного pull база, дерево й пам'ять Уніки узгоджені — push force не потрібен. Після pull git status --porcelain -- <шлях набору {source_key}> мусить бути порожнім; непорожній — зупинка й доповідь людині. Без обходу."

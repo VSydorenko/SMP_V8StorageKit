@@ -19,6 +19,7 @@ use crate::git_merge::on_main_branch;
 use crate::path_safety::assert_safe_work_path;
 use crate::platform;
 use crate::supply::{self, Purpose, RecipeState, State};
+use crate::unica_step::{run_head, workspace_address};
 use crate::verify::{agent_platform, installed_runner};
 use serde_yaml::{Mapping, Value};
 use std::collections::HashMap;
@@ -216,6 +217,7 @@ fn next_kit_step(
     fit: &Fitness,
     main_branch: &str,
     workspace: &str,
+    address: &str,
     on_main: bool,
 ) -> Option<String> {
     let k = &fit.source?.key;
@@ -233,6 +235,7 @@ fn next_kit_step(
     Some(supply::recipe(
         k,
         workspace,
+        address,
         main_branch,
         state,
         Purpose::Check,
@@ -240,9 +243,9 @@ fn next_kit_step(
     ))
 }
 
-/// `Format-KitUnicaRun` для одного виклику: `unica.run {"op":…,"args":{…},"dryRun":true}`. Аргументи — у порядку
+/// `Format-KitUnicaRun` для одного виклику: `unica.run {"workspace":…,"op":…,"args":{…},"dryRun":true}`. Аргументи — у порядку
 /// виклику (серіалізатор без сортування), рядки — JSON-рядки: кирилиця й шляхи копіюються дослівно.
-fn unica_run(op: &str, args: &[(&str, ArgValue)]) -> String {
+fn unica_run(address: &str, op: &str, args: &[(&str, ArgValue)]) -> String {
     let json = |s: &str| serde_json::to_string(s).unwrap_or_default();
     let body: Vec<String> = args
         .iter()
@@ -255,8 +258,8 @@ fn unica_run(op: &str, args: &[(&str, ArgValue)]) -> String {
         })
         .collect();
     format!(
-        "unica.run {{\"op\":{},\"args\":{{{}}},\"dryRun\":true}}",
-        json(op),
+        "{},\"args\":{{{}}},\"dryRun\":true}}",
+        run_head(address, op),
         body.join(",")
     )
 }
@@ -275,6 +278,7 @@ enum Kind {
 
 /// Кроки після рішення (`Get-KitProvisionSteps`).
 fn provision_steps(
+    address: &str,
     kind: Kind,
     fit: bool,
     template_path: &str,
@@ -287,24 +291,29 @@ fn provision_steps(
         Some(sets) => {
             for s in sets {
                 steps.push(unica_run(
+                    address,
                     "push",
                     &[("sourceSet", ArgValue::Text(s)), ("force", ArgValue::True)],
                 ));
             }
         }
-        None => steps.push(unica_run("push", &[("force", ArgValue::True)])),
+        None => steps.push(unica_run(address, "push", &[("force", ArgValue::True)])),
     };
     if kind == Kind::FileEmpty {
         if fit {
-            steps.push(unica_run("infobase.create", &[]));
+            steps.push(unica_run(address, "infobase.create", &[]));
             // Без наборів поза джерелами контексту — голий push {}; інакше явний sourceSet на кожен набір, без force.
             match push_sets {
                 Some(sets) => {
                     for s in sets {
-                        steps.push(unica_run("push", &[("sourceSet", ArgValue::Text(s))]));
+                        steps.push(unica_run(
+                            address,
+                            "push",
+                            &[("sourceSet", ArgValue::Text(s))],
+                        ));
                     }
                 }
-                None => steps.push(unica_run("push", &[])),
+                None => steps.push(unica_run(address, "push", &[])),
             }
         } else {
             steps.push(next);
@@ -313,6 +322,7 @@ fn provision_steps(
     }
     if kind == Kind::FileDt {
         steps.push(unica_run(
+            address,
             "infobase.restore",
             &[
                 ("input", ArgValue::Text(template_path)),
@@ -538,12 +548,13 @@ fn plan_workspace<'a>(
             fitness.source.map(|s| s.key.as_str()).unwrap_or_default()
         ));
     }
+    let address = workspace_address(&ctx.repo_root, &ws.path);
     let next_kit = if fitness.fit {
         None
     } else {
         let on_main = fitness.recipe == Some("ii")
             && on_main_branch(Path::new(&ctx.repo_root), &ctx.main_branch);
-        next_kit_step(&fitness, &ctx.main_branch, &ws.path, on_main)
+        next_kit_step(&fitness, &ctx.main_branch, &ws.path, &address, on_main)
     };
 
     // Межа: РОБОЧА тека воркспейсу (workPath), не вся тека воркспейсу. Корені власності: workPath може бути
@@ -603,6 +614,7 @@ fn plan_workspace<'a>(
             return Err("-Template (.dt) для серверної бази агента не підтримується: розгортання .dt на сервері — поза обсягом. Приберіть -Template чи agentBase.template з накладки.".to_string());
         }
         plan.steps = provision_steps(
+            &address,
             Kind::ServerExisting,
             fitness.fit,
             "",
@@ -657,6 +669,7 @@ fn plan_workspace<'a>(
         None => String::new(),
     };
     plan.steps = provision_steps(
+        &address,
         kind,
         fitness.fit,
         &template_full,
@@ -966,21 +979,23 @@ mod tests {
     #[test]
     fn unica_run_keeps_argument_order_and_escapes() {
         assert_eq!(
-            unica_run("infobase.create", &[]),
-            "unica.run {\"op\":\"infobase.create\",\"args\":{},\"dryRun\":true}"
+            unica_run("r/W", "infobase.create", &[]),
+            "unica.run {\"workspace\":\"r/W\",\"op\":\"infobase.create\",\"args\":{},\"dryRun\":true}"
         );
         assert_eq!(
             unica_run(
+                "r/W",
                 "push",
                 &[
                     ("sourceSet", ArgValue::Text("Основа")),
                     ("force", ArgValue::True)
                 ]
             ),
-            "unica.run {\"op\":\"push\",\"args\":{\"sourceSet\":\"Основа\",\"force\":true},\"dryRun\":true}"
+            "unica.run {\"workspace\":\"r/W\",\"op\":\"push\",\"args\":{\"sourceSet\":\"Основа\",\"force\":true},\"dryRun\":true}"
         );
         assert!(
             unica_run(
+                "r/W",
                 "infobase.restore",
                 &[
                     ("input", ArgValue::Text("C:\\d\\a.dt")),
@@ -995,22 +1010,29 @@ mod tests {
     fn steps_follow_the_kind_and_fitness() {
         let sets = vec!["base".to_string(), "Ext".to_string()];
         assert_eq!(
-            provision_steps(Kind::FileEmpty, true, "", None, None),
+            provision_steps("r/W", Kind::FileEmpty, true, "", None, None),
             vec![
-                "unica.run {\"op\":\"infobase.create\",\"args\":{},\"dryRun\":true}",
-                "unica.run {\"op\":\"push\",\"args\":{},\"dryRun\":true}"
+                "unica.run {\"workspace\":\"r/W\",\"op\":\"infobase.create\",\"args\":{},\"dryRun\":true}",
+                "unica.run {\"workspace\":\"r/W\",\"op\":\"push\",\"args\":{},\"dryRun\":true}"
             ]
         );
         assert_eq!(
-            provision_steps(Kind::FileEmpty, false, "", Some("kit sync"), None),
+            provision_steps("r/W", Kind::FileEmpty, false, "", Some("kit sync"), None),
             vec!["kit sync"]
         );
-        let dt = provision_steps(Kind::FileDt, true, "C:\\a.dt", None, Some(&sets));
+        let dt = provision_steps("r/W", Kind::FileDt, true, "C:\\a.dt", None, Some(&sets));
         assert!(dt[0].contains("infobase.restore"));
         assert!(dt[1].contains("\"sourceSet\":\"base\",\"force\":true"));
         assert!(dt[2].contains("\"sourceSet\":\"Ext\",\"force\":true"));
         assert_eq!(
-            provision_steps(Kind::ServerExisting, false, "", Some("kit verify"), None),
+            provision_steps(
+                "r/W",
+                Kind::ServerExisting,
+                false,
+                "",
+                Some("kit verify"),
+                None
+            ),
             vec!["kit verify"]
         );
     }
@@ -1060,7 +1082,7 @@ mod tests {
             recipe: Some("i"),
             supply: None,
         };
-        let s = next_kit_step(&fit, "main", "Alpha_SMB", true).unwrap();
+        let s = next_kit_step(&fit, "main", "Alpha_SMB", "r/Alpha_SMB", true).unwrap();
         assert!(s.contains("kit sync -Source base -FromLatest -Apply"));
         assert!(s.contains("push Уніки з \"force\":true для набору base"));
         let fit2 = Fitness {
@@ -1070,10 +1092,11 @@ mod tests {
         };
         for on_main in [true, false] {
             assert_eq!(
-                next_kit_step(&fit2, "main", "Alpha_SMB", on_main).unwrap(),
+                next_kit_step(&fit2, "main", "Alpha_SMB", "r/Alpha_SMB", on_main).unwrap(),
                 supply::recipe(
                     "base",
                     "Alpha_SMB",
+                    "r/Alpha_SMB",
                     "main",
                     RecipeState::Stale,
                     Purpose::Check,

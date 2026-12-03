@@ -173,6 +173,7 @@ pub fn run(ctx: &Context, opts: &Options) -> Result<i32, String> {
         let t = Target {
             key: &src.key,
             workspace: &src.workspace,
+            repo_root: &ctx.repo_root,
             is_extension: src.type_name == "EXTENSION",
         };
         let count = platform::dump_config(&designer, &t, target, &item.infobase.name)?;

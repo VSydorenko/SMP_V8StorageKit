@@ -48,7 +48,7 @@ kit dump -RepoRoot . -Source <ключ> -Apply
    доходить до бази лише разом із нею.
 2. `kit dump` основи (цей скіл) — дерево для читання Унікою оновлено.
 3. `push` з `"force":true` **розширень**, кожного з явним `sourceSet`
-   (`unica.run {"op":"push","args":{"sourceSet":"<розширення>","force":true},"dryRun":true}`); Уніка
+   (`unica.run {"workspace":"<адреса>","op":"push","args":{"sourceSet":"<розширення>","force":true},"dryRun":true}`); Уніка
    спитає людину. Набір основи в `push` не входить, `push` без `sourceSet` не виконувати.
 
 ## 3. Штатні зупинки
