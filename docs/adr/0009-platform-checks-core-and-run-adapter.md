@@ -1,8 +1,8 @@
 # ADR-0009: Перевірки 1С на платформі — постійне ядро в kit, прогін YaXUnit через адаптер до входу `tests` Уніки
 
-Status: accepted 2026-11-21
+Status: withdrawn 2026-12-03 — не реалізовано; проблеми не спостерігаються (рішення власника, #298)
 Decided by: owner
-Spec: docs/specs/2026-11-20-1c-specificity-design.md §5.2, §5.4
+Spec: видалено (історія — коміт f355efc)
 
 ## Context
 

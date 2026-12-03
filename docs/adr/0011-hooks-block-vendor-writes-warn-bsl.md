@@ -1,8 +1,8 @@
 # ADR-0011: Хуки kit — запис у код вендора блокується, мовчазні класи BSL лише попереджають
 
-Status: accepted 2026-11-21
+Status: withdrawn 2026-12-03 — не реалізовано; проблеми не спостерігаються (рішення власника, #298)
 Decided by: owner
-Spec: docs/specs/2026-11-20-1c-specificity-design.md §5.3
+Spec: видалено (історія — коміт f355efc)
 
 ## Context
 
