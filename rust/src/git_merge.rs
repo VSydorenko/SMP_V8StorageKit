@@ -82,7 +82,7 @@ pub fn on_main_branch(root: &Path, main_branch: &str) -> bool {
     }
 }
 
-fn merged_into(root: &Path, branch: &str, into: &str) -> Result<bool, String> {
+pub fn merged_into(root: &Path, branch: &str, into: &str) -> Result<bool, String> {
     let o = run(root, &["merge-base", "--is-ancestor", branch, into], None)?;
     match o.code {
         0 => Ok(true),
@@ -122,6 +122,7 @@ pub fn merge_branch_into(
     branch: &str,
     into: &str,
     message: &str,
+    allow_unrelated: bool,
 ) -> Result<Merge, String> {
     if into.to_lowercase().starts_with("storage/") {
         return Err(format!(
@@ -178,18 +179,12 @@ pub fn merge_branch_into(
     let old = commit_sha(root, into)?;
     // Гілку дзеркала фіксуємо в SHA один раз: merge-tree і commit-tree -p мусять бачити той самий коміт.
     let branch_sha = commit_sha(root, branch)?;
-    let mt = run(
-        root,
-        &[
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "-z",
-            &old,
-            &branch_sha,
-        ],
-        None,
-    )?;
+    let mut mt_args = vec!["merge-tree", "--write-tree", "--name-only", "-z"];
+    if allow_unrelated {
+        mt_args.push("--allow-unrelated-histories");
+    }
+    mt_args.extend([old.as_str(), branch_sha.as_str()]);
+    let mt = run(root, &mt_args, None)?;
     let out = text(&mt.stdout);
     let fields: Vec<&str> = out.split('\0').collect();
     match mt.code {

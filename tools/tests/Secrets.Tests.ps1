@@ -317,46 +317,36 @@ Describe 'секрети не у виводі' {
     }
 }
 
-Describe 'пароль сховища з " — платформа не запускається (у цьому процесі)' {
-    # Підпроцес не дає побачити, чи кликали платформу: тут Invoke-KitPreflight/Invoke-KitSync викликаються
-    # напряму, а Invoke-V8Designer підмінено (той самий прийом, що в Sync.Authors.Tests.ps1) і лічиться.
-    # Каталог сховища існує, версії підмінено — без відмови префлайту sync дійшов би до платформи.
+Describe 'пароль сховища з " — платформа не запускається (kit.exe sync підпроцесом)' {
+    # sync виконує kit.exe: платформа — фальшива (журнал викликів), раннер — фальшивий. Каталог сховища існує й має
+    # версію — без відмови префлайту sync дійшов би до звіту сховища, тобто до платформи.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit-plat')
         $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
-        # Раннер Уніки — не справжній: платформу воркспейсу і agent release командою sync/verify беруть із цих моків
-        # (Get-KitRunnerPath шукав би Уніку на машині, Get-KitAgentPlatform/Invoke-KitAgentRelease запускали б справжній v8-runner).
-        Mock -ModuleName sync Get-KitRunnerPath { 'C:\fake\v8-runner.exe' }
-        Mock -ModuleName sync Get-KitAgentPlatform { 'C:\fake\8.3.27.9999\bin\1cv8.exe' }
-        Mock -ModuleName sync Invoke-KitAgentRelease { [pscustomobject]@{ released = $false; disconnected = $false } }
     }
 
-    It 'sync -Apply: відмова префлайту з Origin, Invoke-V8Designer не викликано, маркера немає' {
+    It 'sync -Apply: відмова префлайту з Origin, жодної операції платформи, секрету у виводі немає' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'plat') -WithHooks -WithGitignore -WithAgentBase
         $storageDir = Join-Path $TestDrive 'plat-storage'; New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
         $overlay = @('storages:', "  Alpha_SMB: { path: '$storageDir', password: 'ab""TAILZ7ХВІСТ-Ж7' }") -join "`n"
         Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value $overlay
-        Mock -ModuleName StoragePlatform Invoke-V8Designer { throw 'платформа не мала викликатись' }
-        Mock -ModuleName StoragePlatform New-ExtensionInfobase { throw 'платформа не мала викликатись' }
-        Mock -ModuleName StoragePlatform New-V8FileInfobase { throw 'платформа не мала викликатись' }
-        Mock -ModuleName sync Get-StorageVersions { , @([pscustomobject]@{
-            Version = 1; User = 'gitbot'; Date = '01.01.2026'; Time = '09:00:00'; ConfigVersion = ''; Comment = 'v'
-            Added = @(); Modified = @(); Deleted = @(); Timestamp = [datetime]'2026-01-01T09:00:00' }) }
-        $err = $null
-        $text = & {
-            try { $ctx = Invoke-KitPreflight -RepoRoot $repo; Invoke-KitSync -Context $ctx -Apply $true }
-            catch { $script:Err = $_.Exception.Message }
-        } 6>&1 | Out-String
-        $err = $script:Err
-        $err | Should -BeLike '*storages.Alpha_SMB.password*'
-        "$err$text" | Should -Not -BeLike '*ХВІСТ-Ж7*'
-        "$err$text" | Should -Not -BeLike '*TAILZ7*'
-        Should -Invoke -ModuleName StoragePlatform Invoke-V8Designer -Times 0
-        Should -Invoke -ModuleName StoragePlatform New-ExtensionInfobase -Times 0
-        Should -Invoke -ModuleName StoragePlatform New-V8FileInfobase -Times 0
+        $version = @{ version = 1; user = 'gitbot'; date = '01.01.2026'; time = '09:00:00'; comment = 'v'
+                      files = @{ 'Configuration.xml' = (New-KitFakeConfigurationXml -Name 'Alpha_SMB') } }
+        $platform = New-KitFakePlatform -Root (Join-Path $TestDrive 'plat-platform') -Scenario @{ storages = @(@{ path = $storageDir; versions = @($version) }) }
+        Add-Content -LiteralPath (Join-Path $repo '.git/info/exclude') -Value 'fake-platforms.json', 'fake-runner-journal.txt' -Encoding UTF8
+        # Префлайт тут відмовляє (пароль із лапкою), тож воркспейс — за фікстурою: Alpha_SMB у корені репозиторію.
+        foreach ($wsDir in @(Join-Path $repo 'Alpha_SMB')) { Set-KitFakeRunnerPlatform -WorkspaceDir $wsDir -V8Path $platform.Path -Journal $platform }
+
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'sync' -Repo $repo -More @('-Apply', '-RunnerPath', (Get-KitFakeRunnerPath))
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -BeLike '*storages.Alpha_SMB.password*'
+        $r.Output | Should -Not -BeLike '*ХВІСТ-Ж7*'
+        $r.Output | Should -Not -BeLike '*TAILZ7*'
+        $designerOps = @('Report', 'UpdateCfg', 'DumpConfigToFiles', 'CreateInfobase', 'DumpCfg', 'LoadCfg')
+        @(Get-KitFakePlatformCalls -Platform $platform | Where-Object { $_.op -in $designerOps }).Count | Should -Be 0
     }
 }

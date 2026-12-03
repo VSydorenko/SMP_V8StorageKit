@@ -32,7 +32,7 @@ mod subagent_start;
 
 use kit::{
     adopt, check, cli, config, doc, dump, env_check, install_hooks, kit_setup, pr_gate, profile,
-    provision, review_pack, runner, sdd, session_board, session_check, supply_marker, unica,
+    provision, review_pack, runner, sdd, session_board, session_check, supply_marker, sync, unica,
     verify,
 };
 use std::ffi::OsString;
@@ -93,6 +93,7 @@ fn print_help(root: Option<&Path>) {
     names.push(install_hooks::COMMAND.to_string());
     names.push(supply_marker::COMMAND.to_string());
     names.push(verify::COMMAND.to_string());
+    names.push(sync::COMMAND.to_string());
     names.push(dump::COMMAND.to_string());
     names.push(provision::COMMAND.to_string());
     names.push(env_check::COMMAND.to_string());
@@ -484,6 +485,80 @@ fn verify_command(args: &[String]) -> i32 {
     verify::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
 }
 
+/// `-Ім'я <ціле>` параметра `sync`: ціле число; інакше код 2 (як прив'язка `[int]` у PowerShell-версії).
+fn int_arg(parsed: &cli::Parsed, name: &str) -> Option<i64> {
+    str_arg(parsed, name).map(|v| match v.trim().parse::<i32>() {
+        Ok(n) => i64::from(n),
+        Err(_) => fail(
+            sync::COMMAND,
+            &format!("-{name}: значення '{v}' не є цілим числом"),
+            2,
+        ),
+    })
+}
+
+/// `kit sync [-RepoRoot p] [-Workspace w] [-Source s] [-MaxVersions n] [-MergeInto b] [-FromVersion n] [-DumpPlatform v]
+/// [-ForVersion n] [-SkipVersion n] [-RunnerPath p] [-PlatformRoot p] [-PlatformRootX86 p] [-FromLatest] [-MergeMain]
+/// [-Apply]`: префлайт `Mode::Strict` → `sync::run`. Коди: 0 — готово чи синхронізувати нічого; 1 — зупинка
+/// (`sync: ERROR …` чи відмова push дзеркала); 2 — помилка виклику; 4 — дзеркало оновлено, злиття в основну гілку
+/// не вдалось.
+fn sync_command(args: &[String]) -> i32 {
+    const NAME: &str = sync::COMMAND;
+    let Some((parsed, ctx)) = storage_command_full(
+        NAME,
+        args,
+        &[
+            "Workspace",
+            "Source",
+            "MaxVersions",
+            "MergeInto",
+            "FromVersion",
+            "DumpPlatform",
+            "ForVersion",
+            "SkipVersion",
+            "RunnerPath",
+            "PlatformRoot",
+            "PlatformRootX86",
+        ],
+        &["FromLatest", "MergeMain"],
+        &|p| {
+            for n in ["MaxVersions", "FromVersion", "ForVersion", "SkipVersion"] {
+                let _ = int_arg(p, n);
+            }
+        },
+    ) else {
+        return 0;
+    };
+    let path_arg = |n: &str| {
+        str_arg(&parsed, n)
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+    };
+    let stub_path = plugin_root()
+        .unwrap_or_else(|m| fail(NAME, &m, 1))
+        .join("tools")
+        .join("assets")
+        .join("empty-extension");
+    let opts = sync::Options {
+        workspace: str_arg(&parsed, "Workspace"),
+        source: str_arg(&parsed, "Source"),
+        apply: switch_arg(&parsed, "Apply"),
+        max_versions: int_arg(&parsed, "MaxVersions").unwrap_or(0),
+        merge_main: switch_arg(&parsed, "MergeMain"),
+        from_version: int_arg(&parsed, "FromVersion"),
+        from_latest: switch_arg(&parsed, "FromLatest"),
+        merge_into: str_arg(&parsed, "MergeInto"),
+        dump_platform: str_arg(&parsed, "DumpPlatform"),
+        for_version: int_arg(&parsed, "ForVersion"),
+        skip_version: int_arg(&parsed, "SkipVersion"),
+        runner_path: path_arg("RunnerPath"),
+        platform_root: path_arg("PlatformRoot"),
+        platform_root_x86: path_arg("PlatformRootX86"),
+        stub_path,
+    };
+    sync::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
 /// `kit dump [-RepoRoot p] [-Workspace w] [-Source s] [-PlatformRoot p] [-Apply]`: префлайт `Mode::Strict` → `dump::run`.
 /// Коди: 0 — прев'ю, дамп виконано чи вивантажувати нічого; 1 — зупинка (`dump: ERROR …`); 2 — помилка виклику.
 fn dump_command(args: &[String]) -> i32 {
@@ -547,8 +622,20 @@ fn storage_command_checked(
     names: &[&'static str],
     validate: &dyn Fn(&cli::Parsed),
 ) -> Option<(cli::Parsed, config::Context)> {
+    storage_command_full(name, args, names, &[], validate)
+}
+
+/// `storage_command_checked` з додатковими прапорцями (крім `-Apply`).
+fn storage_command_full(
+    name: &str,
+    args: &[String],
+    names: &[&'static str],
+    switches: &[&'static str],
+    validate: &dyn Fn(&cli::Parsed),
+) -> Option<(cli::Parsed, config::Context)> {
     let mut spec: Vec<(&str, cli::Kind)> = vec![("RepoRoot", cli::Kind::Str)];
     spec.extend(names.iter().map(|n| (*n, cli::Kind::Str)));
+    spec.extend(switches.iter().map(|n| (*n, cli::Kind::Switch)));
     spec.push(("Apply", cli::Kind::Switch));
     let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(name, &m, 2));
     if parsed.help {
@@ -557,8 +644,8 @@ fn storage_command_checked(
         let usage: Vec<String> = all
             .iter()
             .map(|n| {
-                if *n == "Apply" {
-                    "[-Apply]".to_string()
+                if *n == "Apply" || switches.contains(n) {
+                    format!("[-{n}]")
                 } else {
                     format!("[-{n} <значення>]")
                 }
@@ -917,6 +1004,9 @@ fn main() {
     }
     if is_command(&command, dump::COMMAND) {
         exit(dump_command(&tokens[1..]));
+    }
+    if is_command(&command, sync::COMMAND) {
+        exit(sync_command(&tokens[1..]));
     }
     if is_command(&command, adopt::COMMAND) {
         exit(adopt_command(&tokens[1..]));

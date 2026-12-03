@@ -9,8 +9,8 @@ Describe 'kit sync — реальне сховище (перший і повто
 
         function script:Invoke-Sync {
             param([string]$Repo, [string[]]$More = @())
-            $out = & pwsh -NoProfile -File $script:Kit sync -RepoRoot $Repo @More 2>&1 | Out-String
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
+            $r = Invoke-KitCommand -Kit $script:Kit -Command 'sync' -Repo $Repo -More $More   # Integration: справжні платформа й Уніка
+            $r
         }
         # Невідомих авторів (нові користувачі сховища після останнього оновлення AUTHORS) — у тестову мапу.
         function script:Complete-Authors {
@@ -134,13 +134,13 @@ Describe 'kit sync — сховище КОНФІГУРАЦІЇ (без -Extensio
     }
 
     It 'перша версія конфігурації лягає в storage/base з Config-Version і деревом під Client_UNF/cf/src' {
-        $r = & pwsh -NoProfile -File $script:Kit sync -RepoRoot $script:Repo -Apply -MaxVersions 1 2>&1 | Out-String
+        $rr = Invoke-KitCommand -Kit $script:Kit -Command 'sync' -Repo $script:Repo -More @('-Apply', '-MaxVersions', '1'); $r = $rr.Output
         if ($r -match "=Ім'я <пошта>") {
             foreach ($line in ($r -split "`r?`n")) { if ($line -match "^\s+(?<u>.+?)=Ім'я <пошта>\s*$") { Add-Content (Join-Path $script:Repo 'AUTHORS') "$($Matches.u)=Test Author <test@example.invalid>" -Encoding UTF8 } }
             git -C $script:Repo commit -qam 'AUTHORS: тестові автори'
-            $r = & pwsh -NoProfile -File $script:Kit sync -RepoRoot $script:Repo -Apply -MaxVersions 1 2>&1 | Out-String
+            $rr = Invoke-KitCommand -Kit $script:Kit -Command 'sync' -Repo $script:Repo -More @('-Apply', '-MaxVersions', '1'); $r = $rr.Output
         }
-        $LASTEXITCODE | Should -Be 0 -Because $r
+        $rr.ExitCode | Should -Be 0 -Because $r
         $c = @(Get-KitBranchCommits -RepoRoot $script:Repo -Ref 'storage/base')
         $c.Count | Should -Be 1
         $c[0].Trailers.Contains('Extension-Version') | Should -BeFalse

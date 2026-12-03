@@ -115,7 +115,7 @@ pub(crate) fn agent_platform(runner_path: &Path, dir: &Path) -> Result<PathBuf, 
 }
 
 /// `Invoke-KitAgentRelease`: відпускає базу агента; `released:false` — норма.
-fn agent_release(runner_path: &Path, dir: &Path) -> Result<(), String> {
+pub(crate) fn agent_release(runner_path: &Path, dir: &Path) -> Result<(), String> {
     let env = runner::run(
         runner_path,
         dir,
@@ -148,7 +148,7 @@ pub(crate) fn installed_runner(root: &Path) -> Result<PathBuf, String> {
 
 /// `Get-KitSourceInfobase`: база, у якій виконуються платформні операції джерела, — база агента воркспейсу.
 /// Запобіжник «це не дев-база людини» несе `config::agent_base`; фолбеку на порожню ІБ немає навмисно.
-fn source_infobase<'a>(
+pub(crate) fn source_infobase<'a>(
     ctx: &'a Context,
     src: &Source,
 ) -> Result<(&'a Workspace, AgentBase), String> {
@@ -505,7 +505,7 @@ fn verify_one(
         let last = vv.newer.last().copied().unwrap_or_default();
         let message = format!("verify: звірочний коміт {branch} → {reference} (версія {last})");
         // Конфлікт звірочного коміту одного джерела не скасовує verify решти.
-        match merge_branch_into(root, &branch, reference, &message) {
+        match merge_branch_into(root, &branch, reference, &message, false) {
             Ok(m) => say(&format!(
                 "  Звірочний коміт: {} ({}) {}",
                 m.outcome.as_str(),

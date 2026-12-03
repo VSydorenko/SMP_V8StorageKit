@@ -3,6 +3,7 @@
 
 // `kit adopt`: гілка задачі приймає версію сховища заміною піддерева джерела.
 pub mod adopt;
+pub mod authors;
 // Аудит репозиторію-споживача `kit check`.
 pub mod case_guard;
 pub mod ceiling;
@@ -44,11 +45,15 @@ pub mod sdd_plan;
 pub mod session_board;
 pub mod session_check;
 // Чисті функції хука старту сесії: токени, стеля, текст «Стан сховищ».
+pub mod mirror;
 pub mod session_hook;
 pub mod storage_branch;
+pub mod storage_report;
 pub mod supply;
 // `kit supply-marker`: позначка поставки вендора після повного pull Уніки.
 pub mod supply_marker;
+// `kit sync`: реплей нових версій сховища в гілку `storage/<ключ>`.
+pub mod sync;
 pub mod tree_backup;
 pub mod tree_compare;
 pub mod unica;

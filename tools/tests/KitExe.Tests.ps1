@@ -81,19 +81,19 @@ exit 4
 }
 
 Describe 'Інваріанти через kit.exe — «-Apply» і «KIT_ARGV»' {
-    # Копія плагіна зі справжнім tools/kit.ps1 і bin/kit.exe. Заглушки лише в копії: sync друкує Apply,
+    # Копія плагіна зі справжнім tools/kit.ps1 і bin/kit.exe. Заглушки лише в копії: apply-probe друкує Apply,
     # probe-argv друкує свої токени й запускає дочірній процес, що дивиться на KIT_ARGV.
     BeforeAll {
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         $script:KitRoot = Split-Path (Split-Path $script:Kit -Parent) -Parent
         $script:CopyExe = Join-Path $script:KitRoot 'bin/kit.exe'
-        Set-Content -LiteralPath (Join-Path $script:KitRoot 'tools/commands/sync.psm1') -Encoding UTF8 -Value @'
-function Invoke-KitSync {
+        Set-Content -LiteralPath (Join-Path $script:KitRoot 'tools/commands/apply-probe.psm1') -Encoding UTF8 -Value @'
+function Invoke-KitApplyProbe {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Context, [string]$Workspace, [string]$Source, [bool]$Apply)
-    [Console]::Out.WriteLine("SYNC-STUB apply=$Apply")
+    [Console]::Out.WriteLine("APPLY-PROBE apply=$Apply")
 }
-Export-ModuleMember -Function Invoke-KitSync
+Export-ModuleMember -Function Invoke-KitApplyProbe
 '@
         Set-Content -LiteralPath (Join-Path $script:KitRoot 'tools/commands/probe-argv.psm1') -Encoding UTF8 -Value @'
 function Invoke-KitProbeArgv {
@@ -111,16 +111,16 @@ Export-ModuleMember -Function Invoke-KitProbeArgv
         $script:Repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'repo')
     }
 
-    It 'kit sync -Apply:false — заглушка отримала Apply = False (не позиційний False, не застосування)' {
-        $r = Invoke-KitExe -Exe $script:CopyExe -Arguments @('sync', '-RepoRoot', $script:Repo, '-Apply:false')
+    It 'kit apply-probe -Apply:false — заглушка отримала Apply = False (не позиційний False, не застосування)' {
+        $r = Invoke-KitExe -Exe $script:CopyExe -Arguments @('apply-probe', '-RepoRoot', $script:Repo, '-Apply:false')
         $r.ExitCode | Should -Be 0 -Because ($r.Err -join "`n")
-        $r.Out | Should -Contain 'SYNC-STUB apply=False'
+        $r.Out | Should -Contain 'APPLY-PROBE apply=False'
     }
 
-    It 'позитивний двійник: kit sync -Apply — Apply = True' {
-        $r = Invoke-KitExe -Exe $script:CopyExe -Arguments @('sync', '-RepoRoot', $script:Repo, '-Apply')
+    It 'позитивний двійник: kit apply-probe -Apply — Apply = True' {
+        $r = Invoke-KitExe -Exe $script:CopyExe -Arguments @('apply-probe', '-RepoRoot', $script:Repo, '-Apply')
         $r.ExitCode | Should -Be 0 -Because ($r.Err -join "`n")
-        $r.Out | Should -Contain 'SYNC-STUB apply=True'
+        $r.Out | Should -Contain 'APPLY-PROBE apply=True'
     }
 
     It 'токени прийшли з KIT_ARGV, а дочірній процес команди KIT_ARGV не бачить' {

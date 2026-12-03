@@ -1,6 +1,6 @@
 #Requires -Version 7
 Describe 'kit sync — origin: fetch перед реплеєм і підказка про push' {
-    # Invoke-KitSync кличеться напряму в цьому процесі; платформа і раннер — фальшиві процеси, не Mock: версії
+    # kit sync виконує kit.exe підпроцесом (Invoke-KitSyncCli); платформа і раннер — фальшиві процеси: версії
     # сховища — у сценарії фальшивої платформи, її виклики — в журналі (див. Sync.Order.Tests.ps1). git fetch і
     # Get-KitOriginGap тут НЕ мокані навмисно: реальний локальний "origin" (bare-клон) — найдешевший спосіб довести,
     # що sync справді читає ЖИВИЙ стан remote-tracking гілки, а не мок, який був би зеленим і на регресії.
@@ -10,13 +10,9 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         $script:Runner = Get-KitFakeRunnerPath
 
-        function script:New-KitTestContext {
-            param([Parameter(Mandatory)][string]$Repo)
-            Invoke-KitPreflight -RepoRoot $Repo
-        }
         # Версія сховища для сценарію фальшивої платформи; вивантаження версії порожнє (files = {}).
         function script:New-StorageVersion {
             param([int]$Version, [string]$Comment = 'версія')
@@ -26,6 +22,8 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
         function script:New-OriginPlatform {
             param([string]$Repo, [string]$Name, [string]$StorageDir, [object[]]$Versions)
             $platform = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-platform") -Scenario @{ storages = @(@{ path = $StorageDir; versions = $Versions }) }
+            # Копія лишається чистою для справжнього злиття в main: файл відповіді раннера лежить у воркспейсі.
+            Add-Content -LiteralPath (Join-Path $Repo '.git/info/exclude') -Value 'fake-platforms.json' -Encoding UTF8
             Set-KitFakeRunnerPlatform -WorkspaceDir (Join-Path $Repo 'Alpha_SMB') -V8Path $platform.Path
             $platform
         }
@@ -37,7 +35,7 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
     }
 
     It 'дзеркало отримало новий коміт, а origin відстав — sync -Apply сам пушить дзеркало fast-forward' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'push-hint') -WithHooks -WithAgentBase
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'push-hint') -WithHooks -WithAgentBase -WithGitignore
         $storageDir = Join-Path $TestDrive 'push-hint-storage'
         New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
@@ -52,13 +50,11 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
         git clone -q --bare $repo $up 2>&1 | Out-Null
         git -C $repo remote add origin $up 2>&1 | Out-Null
 
-        $ctx = New-KitTestContext -Repo $repo
         $platform = New-OriginPlatform -Repo $repo -Name 'push-hint' -StorageDir $storageDir -Versions @(New-StorageVersion -Version 6 -Comment 'нова')
-        Mock -ModuleName sync Invoke-KitMainMerge { $true }
 
-        $result = Invoke-KitSync -Context $ctx -Apply $true -InformationVariable infoRecords -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
         $result.ExitCode | Should -Be 0
-        $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+        $text = $result.Output
         $text | Should -BeLike '*Дзеркало запушено в origin: storage/Alpha_SMB (нових комітів: 1)*'
         # Доказ — стан самого origin, а не текст: вершина дзеркала там та сама, що локально.
         (git -C $up rev-parse 'refs/heads/storage/Alpha_SMB') | Should -Be (git -C $repo rev-parse 'refs/heads/storage/Alpha_SMB')
@@ -67,7 +63,7 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
     }
 
     It 'дзеркало вже синхронне з origin (Ahead=0) — підказки про push немає' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'push-hint-none') -WithHooks -WithAgentBase
+        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'push-hint-none') -WithHooks -WithAgentBase -WithGitignore
         $storageDir = Join-Path $TestDrive 'push-hint-none-storage'
         New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
@@ -81,13 +77,12 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
         git clone -q --bare $repo $up 2>&1 | Out-Null
         git -C $repo remote add origin $up 2>&1 | Out-Null
 
-        $ctx = New-KitTestContext -Repo $repo
         # Той самий номер версії, що вже на вершині — pending порожній, реплею немає взагалі.
         $platform = New-OriginPlatform -Repo $repo -Name 'push-hint-none' -StorageDir $storageDir -Versions @(New-StorageVersion -Version 5 -Comment 'синхронна версія')
 
-        $result = Invoke-KitSync -Context $ctx -Apply $true -InformationVariable infoRecords -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
         $result.ExitCode | Should -Be 0
-        $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+        $text = $result.Output
         $text | Should -Not -BeLike '*Дзеркало попереду origin*'
         @(Get-KitFakePlatformCalls -Platform $platform | Where-Object op -eq 'Report').Count | Should -Be 1 -Because 'контроль: прогін дійшов до звіту сховища'
         Assert-OnlyReports $platform
@@ -101,7 +96,7 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
         BeforeAll {
             function script:New-KitStaleMirrorRepo {
                 param([Parameter(Mandatory)][string]$Name)
-                $repo = New-KitFakeRepo -Root (Join-Path $TestDrive $Name) -WithHooks -WithAgentBase
+                $repo = New-KitFakeRepo -Root (Join-Path $TestDrive $Name) -WithHooks -WithAgentBase -WithGitignore
                 $storageDir = Join-Path $TestDrive "$Name-storage"
                 New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
                 Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (
@@ -128,9 +123,9 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
 
         It 'дзеркало попереду origin ще з попереднього прогону, нових версій немає — sync -Apply однаково пушить його' {
             $r = New-KitStaleMirrorRepo -Name 'push-stale'
-            $result = Invoke-KitSync -Context (New-KitTestContext -Repo $r.Repo) -Apply $true -InformationVariable infoRecords -RunnerPath $script:Runner
+            $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $r.Repo -Params @{ Apply = $true }
             $result.ExitCode | Should -Be 0
-            $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+            $text = $result.Output
             $text | Should -BeLike '*Нових версій немає*'
             $text | Should -BeLike '*Дзеркало запушено в origin: storage/Alpha_SMB (нових комітів: 1)*'
             (git -C $r.Up rev-parse 'refs/heads/storage/Alpha_SMB') | Should -Be (git -C $r.Repo rev-parse 'refs/heads/storage/Alpha_SMB')
@@ -144,18 +139,18 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
             git -C $r.Repo update-ref -d 'refs/remotes/origin/storage/Alpha_SMB' 2>&1 | Out-Null
             git -C $r.Up rev-parse --verify --quiet 'refs/heads/storage/Alpha_SMB' | Should -BeNullOrEmpty
 
-            $result = Invoke-KitSync -Context (New-KitTestContext -Repo $r.Repo) -Apply $true -InformationVariable infoRecords -RunnerPath $script:Runner
+            $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $r.Repo -Params @{ Apply = $true }
             $result.ExitCode | Should -Be 0
-            $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+            $text = $result.Output
             $text | Should -BeLike '*Дзеркало запушено в origin: storage/Alpha_SMB (нова гілка на origin)*'
             (git -C $r.Up rev-parse 'refs/heads/storage/Alpha_SMB') | Should -Be (git -C $r.Repo rev-parse 'refs/heads/storage/Alpha_SMB')
         }
 
         It 'прев''ю без -Apply не пушить — лише каже, що запушить -Apply' {
             $r = New-KitStaleMirrorRepo -Name 'push-preview'
-            $result = Invoke-KitSync -Context (New-KitTestContext -Repo $r.Repo) -Apply $false -InformationVariable infoRecords -RunnerPath $script:Runner
+            $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $r.Repo
             $result.ExitCode | Should -Be 0
-            $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+            $text = $result.Output
             $text | Should -BeLike '*Дзеркало попереду origin на 1 — kit sync -Apply запушить його (лише fast-forward)*'
             (git -C $r.Up rev-parse 'refs/heads/storage/Alpha_SMB') | Should -Be $r.UpBefore
         }
@@ -172,9 +167,9 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
             $upDiverged = git -C $r.Up rev-parse 'refs/heads/storage/Alpha_SMB'
             $upDiverged | Should -Not -Be $r.UpBefore
 
-            $result = Invoke-KitSync -Context (New-KitTestContext -Repo $r.Repo) -Apply $true -InformationVariable infoRecords -RunnerPath $script:Runner
+            $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $r.Repo -Params @{ Apply = $true }
             $result.ExitCode | Should -Be 1
-            $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+            $text = $result.Output
             $text | Should -BeLike '*ЗУПИНКА: push storage/Alpha_SMB в origin не виконано: дзеркало й origin розійшлися (лише локально — 1, лише на origin — 1 комітів)*'
             $text | Should -Not -BeLike '*Готово.*'
             $text | Should -Not -BeLike '*next:*'
@@ -186,9 +181,9 @@ Describe 'kit sync — origin: fetch перед реплеєм і підказк
             # Хук сервера відхиляє будь-який push — так само поводиться захищена гілка чи брак прав.
             Set-Content -LiteralPath (Join-Path $r.Up 'hooks/pre-receive') -Encoding ascii -NoNewline -Value "#!/bin/sh`necho 'kit-test: push denied' >&2`nexit 1`n"
 
-            $result = Invoke-KitSync -Context (New-KitTestContext -Repo $r.Repo) -Apply $true -InformationVariable infoRecords -RunnerPath $script:Runner
+            $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $r.Repo -Params @{ Apply = $true }
             $result.ExitCode | Should -Be 1
-            $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+            $text = $result.Output
             $text | Should -BeLike '*ЗУПИНКА: git push origin storage/Alpha_SMB відхилено (код *kit-test: push denied*kit не робить force*'
             $text | Should -Not -BeLike '*next:*'
             (git -C $r.Up rev-parse 'refs/heads/storage/Alpha_SMB') | Should -Be $r.UpBefore

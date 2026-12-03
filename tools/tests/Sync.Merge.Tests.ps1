@@ -1,26 +1,22 @@
 #Requires -Version 7
 Describe 'kit sync — злиття в головну гілку: гейт -Apply і провал злиття (фальшива платформа)' {
-    # Гілка "немає нових версій" і гілка ExitCode=2 (провал Invoke-KitMainMerge) колись не мали жодного тесту — саме тому
+    # Гілка "немає нових версій" і гілка ExitCode=2 (провал злиття) колись не мали жодного тесту — саме тому
     # дефект підказки ("Повторити злиття: kit sync -Source <key> -MergeMain" без -Apply) не спіймався.
-    # Invoke-KitSync викликається в ЦЬОМУ процесі; платформа й раннер — фальшиві процеси, не Mock (див. Sync.Order.Tests.ps1):
+    # kit sync виконує kit.exe підпроцесом (Invoke-KitSyncCli); платформа й раннер — фальшиві процеси (див. Sync.Order.Tests.ps1):
     # версії й файли їх вивантаження — у сценарії фальшивої платформи, раннер — -RunnerPath, «платформа не мала
-    # викликатись» — відсутність у журналі платформи будь-чого, крім звіту. Внутрішні Mock (Invoke-KitMainMerge,
-    # Merge-KitBranchInto) — не межа платформи й лишаються до переносу sync.
+    # викликатись» — відсутність у журналі платформи будь-чого, крім звіту. Злиття в main — справжнє: його наслідок видно в git
+    # (предок, вершина гілки), а не в журналі виклику.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
 
-        # Той самий порядок, що читає kit.ps1 (module-order.txt) — sync.psm1 сам нічого не імпортує.
+        # Бібліотеки сховища — лише для передумов тестів (стан гілок), сама команда — kit.exe.
         $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         $script:Runner = Get-KitFakeRunnerPath
 
-        function script:New-KitTestContext {
-            param([Parameter(Mandatory)][string]$Repo)
-            Invoke-KitPreflight -RepoRoot $Repo
-        }
         # Версія сховища для сценарію: вивантаження — Configuration.xml.
         function script:New-StorageVersion {
             param([int]$Version, [string]$Comment = 'версія')
@@ -53,27 +49,29 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
         }
     }
 
-    It 'дзеркало вже синхронне, -MergeMain БЕЗ -Apply — злиття не викликається (лише -Apply дозволяє мутацію)' {
+    It 'дзеркало вже синхронне, -MergeMain БЕЗ -Apply — main не зрушив (лише -Apply дозволяє мутацію)' {
         $repo = New-MergeRepo 'no-pending-preview' -Versions @(New-StorageVersion 5 'синхронна версія') -Mirror 5
-        Mock -ModuleName sync Invoke-KitMainMerge { $true }
+        $mainBefore = git -C $repo rev-parse main
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -MergeMain -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ MergeMain = $true }
         $result.ExitCode | Should -Be 0
-        $result.Synced[0].MergedIntoMain | Should -Be $false
-        Should -Invoke -ModuleName sync Invoke-KitMainMerge -Times 0
+        # Злиття без -Apply не відбулось: main не зрушив, дзеркало в нього не злите (до прогону — теж ні, це контроль).
+        (git -C $repo rev-parse main) | Should -Be $mainBefore
+        git -C $repo merge-base --is-ancestor storage/Alpha_SMB main; $LASTEXITCODE | Should -Be 1
         (Get-Ops 'Report').Count | Should -BeGreaterThan 0 -Because 'контроль: прогін справді дійшов до платформи'
         # Доказ, що платформа на цьому шляху лише читає звіт: дзеркало вже синхронне, оновлення бази й вивантаження не потрібні.
         Assert-OnlyReports
     }
 
-    It 'дзеркало вже синхронне, -MergeMain РАЗОМ з -Apply — злиття викликається' {
+    It 'дзеркало вже синхронне, -MergeMain РАЗОМ з -Apply — дзеркало злито в main' {
         $repo = New-MergeRepo 'no-pending-apply' -Versions @(New-StorageVersion 5 'синхронна версія') -Mirror 5
-        Mock -ModuleName sync Invoke-KitMainMerge { $true }
+        $mainBefore = git -C $repo rev-parse main
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeMain -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true; MergeMain = $true }
         $result.ExitCode | Should -Be 0
-        $result.Synced[0].MergedIntoMain | Should -Be $true
-        Should -Invoke -ModuleName sync Invoke-KitMainMerge -Times 1
+        # Злиття відбулось: дзеркало — предок main, і ця команда його й зробила.
+        git -C $repo merge-base --is-ancestor storage/Alpha_SMB main; $LASTEXITCODE | Should -Be 0
+        (git -C $repo rev-parse main) | Should -Not -Be $mainBefore
         (Get-Ops 'Report').Count | Should -BeGreaterThan 0 -Because 'контроль: прогін справді дійшов до платформи'
         Assert-OnlyReports
     }
@@ -88,10 +86,9 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
         git -C $repo checkout -q main 2>&1 | Out-Null
         $legacyBefore = git -C $repo rev-parse legacy
 
-        $ctx = New-KitTestContext -Repo $repo
-        $result = Invoke-KitSync -Context $ctx -Apply $true -MergeMain -MergeInto 'legacy' -InformationVariable infoRecords -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true; MergeMain = $true; MergeInto = 'legacy' }
         $result.ExitCode | Should -Be 4
-        $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+        $text = $result.Output
         $text | Should -BeLike '*legacy*v8storagekit.yaml немає*'
         (git -C $repo rev-parse legacy) | Should -Be $legacyBefore
     }
@@ -101,7 +98,7 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
         git -C $repo branch onboarding main
         $mainBefore = git -C $repo rev-parse main
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeMain -MergeInto 'onboarding' -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true; MergeMain = $true; MergeInto = 'onboarding' }
         $result.ExitCode | Should -Be 0
         git -C $repo merge-base --is-ancestor storage/Alpha_SMB onboarding; $LASTEXITCODE | Should -Be 0
         (git -C $repo rev-parse main) | Should -Be $mainBefore
@@ -112,7 +109,7 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
         git -C $repo branch onboarding main
         $mainBefore = git -C $repo rev-parse main
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeInto 'onboarding' -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true; MergeInto = 'onboarding' }
         $result.ExitCode | Should -Be 0
         Get-KitStorageBranchLastVersion -RepoRoot $repo -Branch 'storage/Alpha_SMB' | Should -Be 7
         git -C $repo merge-base --is-ancestor storage/Alpha_SMB onboarding; $LASTEXITCODE | Should -Be 0
@@ -123,21 +120,22 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
         $repo = New-MergeRepo 'merge-into-missing' -Versions @(New-StorageVersion 5) -Mirror 5
         $mainBefore = git -C $repo rev-parse main
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -MergeMain -MergeInto 'nope' -InformationVariable infoRecords -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true; MergeMain = $true; MergeInto = 'nope' }
         $result.ExitCode | Should -Be 4
-        $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+        $text = $result.Output
         $text | Should -BeLike "*Гілки 'nope' ще немає*-Source Alpha_SMB -Apply -MergeMain -MergeInto nope*"
         git -C $repo rev-parse --verify --quiet refs/heads/nope; $LASTEXITCODE | Should -Not -Be 0
         (git -C $repo rev-parse main) | Should -Be $mainBefore
     }
 
-    It 'провал злиття після успішного реплею — ExitCode 2, підказка на повтор із -Apply, дзеркало вже оновлене' {
+    It 'провал злиття після успішного реплею — код 4, підказка на повтор із -Apply, дзеркало вже оновлене' {
         $repo = New-MergeRepo 'merge-fails' -Versions @(New-StorageVersion 7 'перша версія')
-        Mock -ModuleName sync Merge-KitBranchInto { throw 'симульований збій злиття' }
+        # Справжня відмова злиття: невідстежуваний файл у робочій копії (Merge-KitBranchInto не зливає в брудну копію).
+        Set-Content -LiteralPath (Join-Path $repo 'Alpha_SMB/cfe/src/Новая.xml') -Value 'x' -Encoding UTF8
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -InformationVariable infoRecords -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
         $result.ExitCode | Should -Be 4
-        $text = ($infoRecords | ForEach-Object { $_.MessageData.Message }) -join "`n"
+        $text = $result.Output
         $text | Should -BeLike '*Дзеркало оновлено. Повторити злиття: kit sync -Source Alpha_SMB -Apply -MergeMain*'
         Get-KitStorageBranchLastVersion -RepoRoot $repo -Branch 'storage/Alpha_SMB' | Should -Be 7
         # Доказ, що вивантаження справді пройшло через платформу: UpdateCfg і DumpConfigToFiles на кожну версію (версія одна).
@@ -152,9 +150,9 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
     It 'відбиток пишеться в гілці "Нових версій немає" — саме для неактивного сховища' {
         $repo = New-MergeRepo 'imprint-no-pending' -Versions @(New-StorageVersion 5 'синхронна версія') -Mirror 5
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
         $result.ExitCode | Should -Be 0
-        $result.Synced[0].Versions.Count | Should -Be 0   # довести, що це саме гілка "нових версій немає"
+        $result.Output | Should -BeLike "*Нових версій немає*"   # довести, що це саме гілка "нових версій немає"
 
         $imprintPath = Join-Path $repo 'build/session-check/Alpha_SMB.json'
         $imprintPath | Should -Exist
@@ -168,7 +166,7 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
         # Дві версії з розривом (3, 9) — максимум 9, кількість 2: version у відбитку МАЄ бути 9.
         $repo = New-MergeRepo 'imprint-preview' -Versions @((New-StorageVersion 3 'перша'), (New-StorageVersion 9 'друга'))
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
         $result.ExitCode | Should -Be 0
         (git -C $repo branch --list 'storage/*') | Should -BeNullOrEmpty   # прев'ю нічого не комітить — контракт "-Apply лише за проханням" не порушено
 
@@ -180,9 +178,8 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
 
     It 'відбиток пишеться З -Apply' {
         $repo = New-MergeRepo 'imprint-apply' -Versions @(New-StorageVersion 7 'перша версія')
-        Mock -ModuleName sync Invoke-KitMainMerge { $true }
 
-        $result = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -RunnerPath $script:Runner
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
         $result.ExitCode | Should -Be 0
         Get-KitStorageBranchLastVersion -RepoRoot $repo -Branch 'storage/Alpha_SMB' | Should -Be 7
 
@@ -195,7 +192,7 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
 
     It '#26: sync передає пароль бази агента у звіт і в оновлення/вивантаження версії' {
         $repo = New-MergeRepo 'pwd-sync' -Versions @(New-StorageVersion 7) -WithPassword
-        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner
+        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
         $calls = @(@(Get-Ops 'Report') + @(Get-Ops 'UpdateCfg') + @(Get-Ops 'DumpConfigToFiles'))
         (Get-Ops 'Report').Count | Should -Be 1
         (Get-Ops 'UpdateCfg').Count | Should -Be 1
@@ -205,5 +202,24 @@ Describe 'kit sync — злиття в головну гілку: гейт -Appl
             $a[[array]::IndexOf($a, '/N') + 1] | Should -Be 'agent' -Because "користувач у $($c.op)"
             $a[[array]::IndexOf($a, '/P') + 1] | Should -Be 'pw' -Because "пароль у $($c.op)"
         }
+    }
+
+    # Контракт CLAUDE.md, правило 5: коміт у storage/* дозволений лише з V8KIT_SYNC=1, який виставляє sync на свій коміт.
+    # Хук споживача (.githooks/pre-commit) у worktree дзеркала без явного абсолютного core.hooksPath не діє — тест його вмикає.
+    It 'хук pre-commit дзеркала: коміт sync у storage/* проходить (V8KIT_SYNC виставлено), ручний коміт без нього відхилено' {
+        $repo = New-MergeRepo 'hook-guard' -Versions @(New-StorageVersion 7 'перша версія')
+        # Копія хуків поза робочою копією: checkout orphan-дзеркала знімає .githooks з дерева, і хук зник би разом із ним.
+        $hooks = Join-Path $TestDrive "hook-guard-hooks"
+        Copy-Item -LiteralPath (Join-Path $repo '.githooks') -Destination $hooks -Recurse
+        git -C $repo config core.hooksPath $hooks
+        $result = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        Get-KitStorageBranchLastVersion -RepoRoot $repo -Branch 'storage/Alpha_SMB' | Should -Be 7
+        # Контроль: хук справді діє — той самий коміт без V8KIT_SYNC відхилено.
+        $co = git -C $repo checkout -q storage/Alpha_SMB 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 0 -Because "checkout дзеркала: $co"
+        $manual = git -C $repo commit --allow-empty -qm 'ручний коміт' 2>&1 | Out-String
+        $LASTEXITCODE | Should -Not -Be 0 -Because $manual
+        $manual | Should -BeLike "*дзеркало сховища*"
     }
 }

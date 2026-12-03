@@ -226,6 +226,28 @@ pub fn clear_tree_except_supply(
     Ok(())
 }
 
+/// `Remove-KitSupplyDir` (sync): тека поставки вендора з дерева джерела — `.cf` на сотні МБ у дзеркало не потрапляє.
+/// Теки немає — нічого. Межу перевіряє тут же (`assert_safe_work_path` перед `remove_directory`).
+pub fn remove_supply_dir(
+    tree_root: &Path,
+    must_be_under: &Path,
+    repo_root: &Path,
+    owned_root: Option<&Path>,
+) -> Result<(), String> {
+    let dir = tree_root.join(RELATIVE_PATH);
+    if !dir.exists() {
+        return Ok(());
+    }
+    crate::path_safety::assert_safe_work_path(
+        &dir,
+        must_be_under,
+        repo_root,
+        owned_root,
+        "тека поставки вендора",
+    )?;
+    crate::path_safety::remove_directory(&dir)
+}
+
 /// Видалення файла з ReadOnly (`Remove-Item -Force`).
 // Крейт лише для Windows (build.rs): ReadOnly — атрибут файла, а не біти доступу Unix.
 #[allow(clippy::permissions_set_readonly_false)]

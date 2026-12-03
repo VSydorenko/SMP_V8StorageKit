@@ -152,7 +152,33 @@ fn run_with<S: AsRef<OsStr>>(
     allow_fail: bool,
     ceiling: bool,
 ) -> Result<Output, GitError> {
+    run_full(repo, args, stdin, allow_fail, ceiling, &[])
+}
+
+/// `run` зі змінними оточення лише для цього процесу git (дати автора й комітера, дозвіл хука): процес kit їх не
+/// змінює, тож «прибрати після коміту» не потрібне.
+pub fn run_env<S: AsRef<OsStr>>(
+    repo: &Path,
+    args: &[S],
+    stdin: Option<&[u8]>,
+    allow_fail: bool,
+    envs: &[(&str, &str)],
+) -> Result<Output, GitError> {
+    run_full(repo, args, stdin, allow_fail, false, envs)
+}
+
+fn run_full<S: AsRef<OsStr>>(
+    repo: &Path,
+    args: &[S],
+    stdin: Option<&[u8]>,
+    allow_fail: bool,
+    ceiling: bool,
+    envs: &[(&str, &str)],
+) -> Result<Output, GitError> {
     let mut cmd = command(repo, args);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
     if let (true, Some(parent)) = (ceiling, repo.parent()) {
         cmd.env("GIT_CEILING_DIRECTORIES", parent);
     }
