@@ -619,6 +619,74 @@ function Get-KitFakeWorkspaceDirs {
             ForEach-Object { $_.FullName })
 }
 
+function Get-KitFakeStorageKeys {
+    <#
+    .SYNOPSIS
+        Ключі джерел truth: storage з v8storagekit.yaml фікстури, у порядку маніфесту. Читає лише форму, яку пише
+        New-KitFakeRepo: блоковий ключ із рядком «truth: storage» під ним або однорядковий «{ truth: storage, … }».
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Repo)
+    $lines = @(Get-Content -LiteralPath (Join-Path $Repo 'v8storagekit.yaml') -Encoding UTF8)
+    $keys = [System.Collections.Generic.List[string]]::new()
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s{6}(?<k>[^\s:]+):\s*\{\s*truth:\s*storage\b') { $keys.Add($Matches.k); continue }
+        if ($lines[$i] -match '^\s{6}(?<k>[^\s:]+):\s*$') {
+            $key = $Matches.k   # наступний -match перезапише $Matches
+            if ($i + 1 -lt $lines.Count -and $lines[$i + 1] -match '^\s{8}truth:\s*storage\s*$') { $keys.Add($key) }
+        }
+    }
+    @($keys)
+}
+
+function Get-KitFakeBranchCommits {
+    <#
+    .SYNOPSIS
+        Коміти ref-а від кореня до вершини: Sha, Parents, Trailers (впорядкований словник) — для тверджень тестів про
+        гілку дзеркала. Читає git log; помилка git — виняток.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$Ref)
+    $raw = git -C $RepoRoot log --reverse --format='%x1e%H%x1f%P%x1f%(trailers:only,unfold)' $Ref 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "git log $Ref завершився з кодом ${LASTEXITCODE}: $($raw -join "`n")" }
+    $result = [System.Collections.Generic.List[object]]::new()
+    foreach ($rec in @((@($raw) -join "`n") -split [char]0x1e | Where-Object { $_.Trim() })) {
+        $parts = $rec -split [char]0x1f, 3
+        $trailers = [ordered]@{}
+        if ($parts.Count -ge 3) {
+            foreach ($line in ($parts[2] -split "`r?`n")) {
+                if ($line -match '^(?<k>[A-Za-z][A-Za-z0-9-]*):\s*(?<v>.*)$') { $trailers[$Matches.k] = $Matches.v.Trim() }
+            }
+        }
+        $parents = @()
+        if ($parts.Count -ge 2 -and $parts[1].Trim()) { $parents = @($parts[1].Trim() -split '\s+') }
+        $result.Add([pscustomobject]@{ Sha = $parts[0].Trim(); Parents = $parents; Trailers = $trailers })
+    }
+    $result.ToArray()
+}
+
+function Test-KitFakeBranch {
+    <# Чи є локальна гілка refs/heads/<Branch>. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$Branch)
+    git -C $RepoRoot rev-parse --verify --quiet "refs/heads/$Branch" 2>$null | Out-Null
+    $LASTEXITCODE -eq 0
+}
+
+function Get-KitFakeStorageVersion {
+    <#
+    .SYNOPSIS
+        Трейлер Storage-Version вершини гілки дзеркала як число; гілки немає — $null; вершина без числового трейлера —
+        виняток.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$Branch)
+    if (-not (Test-KitFakeBranch -RepoRoot $RepoRoot -Branch $Branch)) { return $null }
+    $value = ((git -C $RepoRoot log -1 --format='%(trailers:key=Storage-Version,valueonly)' $Branch 2>&1) -join "`n").Trim()
+    if ($value -notmatch '^\d+$') { throw "Вершина гілки $Branch не має числового трейлера Storage-Version: '$value'" }
+    [int]$value
+}
+
 function Set-KitFakeRunnerPlatform {
     <#
     .SYNOPSIS
@@ -798,4 +866,4 @@ function Get-KitBashPath {
     throw "Git Bash не знайдено (git: $git) — тести обгорток bin/ потребують Git for Windows."
 }
 
-Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Get-KitFakeWorkspaceDirs, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Invoke-KitSyncCli, Invoke-KitExeProcess, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
+Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Get-KitFakeWorkspaceDirs, Get-KitFakeStorageKeys, Get-KitFakeBranchCommits, Test-KitFakeBranch, Get-KitFakeStorageVersion, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Invoke-KitSyncCli, Invoke-KitExeProcess, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
