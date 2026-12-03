@@ -155,19 +155,20 @@ Windows Defender видаляв під час запуску як ML-детек�
 - **`bin/kit.exe` тримає Windows**, поки працює будь-яка команда kit з цього дерева (`sdd`,
   `doc`, …): копіювання падає. Спершу перемістити старий файл убік (`mv bin/kit.exe bin/kit.old`),
   потім копіювати; довгі спостерігачі — з копії іншого дерева.
-- **PR зі зміною `bin/kit.exe` зливати `gh pr merge`, потім `git -C <головний checkout> pull --ff-only`,
-  а не `pr-gate land`.** На машині, де локальний маркетплейс — junction на головний checkout, `pr-gate` з
-  `PATH` працює з `bin/kit.exe` того самого checkout і, оновлюючи його, не може замінити зайнятий файл:
-  `merge --ff-only` падає на `bin/kit.exe`, решта файлів уже нові, `HEAD` старий, повтор відмовляє через
-  «local changes» (вимір 2026-11-22). Так само може застрягти й `pull --ff-only`: файл на мить тримає хук
-  `PreToolUse` будь-якої сесії машини (#236). Відновлює сесія-архітектор сам (рішення власника 2026-12-03), у bash
+- **PR зі зміною `bin/kit.exe` зливати `pr-gate land` (#236).** На машині, де локальний маркетплейс — junction на
+  головний checkout, його `bin/kit.exe` тримають `pr-gate` з `PATH` і хук `PreToolUse` будь-якої сесії машини:
+  голий `merge --ff-only` чи `pull --ff-only` падає на ньому, решта файлів уже нові, `HEAD` старий, повтор
+  відмовляє через «local changes» (вимір 2026-11-22). `land` перед `merge --ff-only` відсуває працюючий файл у
+  `bin/kit.old`, дає git записати новий і звіряє sha256 з `origin/<base>`; якщо git файл не записав, а розходиться
+  лише `bin/kit.exe`, виконує рецепт нижче; інакше — зупинка з `next: git -C <головний checkout> status`.
+  Pull застряг поза `land` — відновлює сесія-архітектор сам (рішення власника 2026-12-03), у bash
   (не PowerShell: його `>` псує байти бінарника). Умови: після `git fetch` команда `git merge-base --is-ancestor HEAD
   origin/main` успішна, `git diff --name-only origin/main` дає лише `bin/kit.exe`, `git diff --cached --name-only`
   порожній. Кроки: `mv bin/kit.exe bin/kit.old`, `git reset --soft origin/main`, `git reset`,
   `git show origin/main:bin/kit.exe > bin/kit.exe`; `sha256sum bin/kit.exe` дорівнює
   `git show origin/main:bin/kit.exe | sha256sum`; `bin/kit.old` видалити, коли його звільнить процес.
   Умова не виконана — зупинка й власник; `checkout --`, `restore`, `stash` — ні.
-  Сесія-виконавець на застряглому pull зупиняється й пише архітектору сирий `git status`.
+  Сесія-виконавець на зупинці `land` чи застряглому pull зупиняється й пише архітектору сирий `git status`.
 - **Defender.** Детекція `!ml` залежить від байтів конкретної збірки, не від профілю, і приходить не
   одразу: позначений бінарник спершу пройшов повний прогін і був видалений лише через кілька годин.
   Статичний скан (`MpCmdRun.exe -Scan -ScanType 3 -File <файл> -DisableRemediation`) — лише перший
