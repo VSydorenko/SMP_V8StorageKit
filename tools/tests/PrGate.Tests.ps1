@@ -698,8 +698,11 @@ Describe 'pr-gate — запобіжники' {
         $dirs = '30-merged', '31-open', '32-nobranch', 'notes', '.scratch/keep'
         foreach ($d in $dirs) {
             New-Item -ItemType Directory -Path (Join-Path $wt $d) -Force | Out-Null
-            [System.IO.File]::WriteAllText((Join-Path $wt "$d/f.txt"), 'f')
+            if ($d -in '30-merged', '32-nobranch') { [System.IO.File]::WriteAllText((Join-Path $wt "$d/x.txt"), "x`n") } else { [System.IO.File]::WriteAllText((Join-Path $wt "$d/f.txt"), 'f') }
         }
+        # Збережений вміст: файл як у base + ігнорований журнал.
+        New-Item -ItemType Directory -Path (Join-Path $wt '30-merged/.agents/out') -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $wt '30-merged/.agents/out/x.log'), 'log')
 
         $res = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('cleanup') -Rules $rules
         $res.Code | Should -Be 0 -Because "$($res.Out)`n$($res.Err)"
@@ -715,5 +718,61 @@ Describe 'pr-gate — запобіжники' {
         Test-Path -LiteralPath (Join-Path $wt '.scratch/keep/f.txt') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $wt '20-live/.git') | Should -BeTrue -Because 'зареєстрований worktree не чіпається'
         $res.Out | Should -Not -Match '20-live'
+    }
+
+    It 'cleanup-сироти: гілка лише на origin без remote-ref — fetch її бачить, теку лишено; недоступний origin — нічого не видалено, код 3' {
+        $r = New-PgRepo -Name 'orph-fetch' -Profile @{ workspace = @{ mode = 'worktree' } }
+        git -C $r.Dir switch -q -c issue-40-remote
+        [System.IO.File]::WriteAllText((Join-Path $r.Dir 'r.txt'), "r`n")
+        git -C $r.Dir add r.txt
+        git -C $r.Dir commit -q -m r
+        git -C $r.Dir push -q origin issue-40-remote
+        git -C $r.Dir switch -q main
+        git -C $r.Dir branch -q -D issue-40-remote
+        git -C $r.Dir update-ref -d refs/remotes/origin/issue-40-remote
+        git -C $r.Dir branch --list -r 'origin/issue-40-remote' | Should -BeNullOrEmpty
+        $dir = Join-Path $r.Dir '.worktrees/40-remote'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $res = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('cleanup') -Rules @(@{ prefix = @('pr', 'list'); stdout = '[]' })
+        $res.Code | Should -Be 0 -Because "$($res.Out)`n$($res.Err)"
+        $res.Out | Should -Match 'гілка issue-40-remote не злита, лишаю'
+        Test-Path -LiteralPath $dir | Should -BeTrue
+
+        # Контроль: гілку злито — та сама порожня тека видаляється; origin недоступний — не видаляється нічого.
+        $merged = Join-Path $r.Dir '.worktrees/41-gone'
+        New-Item -ItemType Directory -Path $merged -Force | Out-Null
+        git -C $r.Dir remote set-url origin (Join-Path $TestDrive 'no-such-origin.git')
+        $bad = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('cleanup') -Rules @(@{ prefix = @('pr', 'list'); stdout = '[]' })
+        $bad.Code | Should -Be 3 -Because "$($bad.Out)`n$($bad.Err)"
+        "$($bad.Out)`n$($bad.Err)" | Should -Match 'fetch не вдався'
+        Test-Path -LiteralPath $merged | Should -BeTrue
+        git -C $r.Dir remote set-url origin $r.Origin
+        $ok = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('cleanup') -Rules @(@{ prefix = @('pr', 'list'); stdout = '[]' })
+        $ok.Code | Should -Be 0 -Because "$($ok.Out)`n$($ok.Err)"
+        Test-Path -LiteralPath $merged | Should -BeFalse
+    }
+
+    It 'cleanup-сироти: файл, якого немає в base і він не ігнорований, — тека лишається з лічильником; контроль: файли як у base + ігнорований — видаляється' {
+        $r = New-PgRepo -Name 'orph-files' -Profile @{ workspace = @{ mode = 'worktree' } }
+        $dirty = Join-Path $r.Dir '.worktrees/50-dirty'
+        New-Item -ItemType Directory -Path $dirty -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $dirty 'x.txt'), "x`n")
+        [System.IO.File]::WriteAllText((Join-Path $dirty 'wip.txt'), 'wip')
+        $res = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('cleanup') -Rules @(@{ prefix = @('pr', 'list'); stdout = '[]' })
+        $res.Code | Should -Be 0 -Because "$($res.Out)`n$($res.Err)"
+        $res.Out | Should -Match 'має незбережені файли \(1\), лишаю: wip\.txt'
+        Test-Path -LiteralPath (Join-Path $dirty 'wip.txt') | Should -BeTrue
+        # Змінений вміст файлу base теж не збережений.
+        [System.IO.File]::WriteAllText((Join-Path $dirty 'wip.txt'), 'wip')
+        [System.IO.File]::WriteAllText((Join-Path $dirty 'x.txt'), "changed`n")
+        $res = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('cleanup') -Rules @(@{ prefix = @('pr', 'list'); stdout = '[]' })
+        $res.Out | Should -Match 'має незбережені файли \(2\)'
+        Remove-Item -LiteralPath (Join-Path $dirty 'wip.txt')
+        [System.IO.File]::WriteAllText((Join-Path $dirty 'x.txt'), "x`n")
+        New-Item -ItemType Directory -Path (Join-Path $dirty '.agents/out') -Force | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $dirty '.agents/out/x.log'), 'log')
+        $ok = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('cleanup') -Rules @(@{ prefix = @('pr', 'list'); stdout = '[]' })
+        $ok.Code | Should -Be 0 -Because "$($ok.Out)`n$($ok.Err)"
+        Test-Path -LiteralPath $dirty | Should -BeFalse
     }
 }

@@ -1897,6 +1897,107 @@ fn branch_gone_or_merged(ctx: &Ctx, branch: &str) -> bool {
     !exists(&remote) || merged(&remote)
 }
 
+/// git з вмістом stdin (пакетні `check-ignore --stdin`, `hash-object --stdin-paths`).
+fn pg_in(args: &[&str], cwd: &str, input: &[u8]) -> Option<Vec<u8>> {
+    let o = git::run(Path::new(cwd), args, Some(input), true).ok()?;
+    (o.code == 0).then_some(o.stdout)
+}
+
+fn files_under(dir: &Path, base: &Path, out: &mut Vec<String>, odd: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let rel = p
+            .strip_prefix(base)
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => files_under(&p, base, out, odd),
+            Ok(t) if t.is_file() && !rel.contains('\n') => out.push(rel),
+            _ => odd.push(rel),
+        }
+    }
+}
+
+/// blob-и дерева `<rev>`: шлях -> oid (порожньо, коли рева немає).
+fn tree_blobs(root: &str, rev: &str) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    if let Some(out) = pg_in(&["ls-tree", "-r", "-z", rev], root, b"") {
+        for rec in String::from_utf8_lossy(&out).split('\0') {
+            if let Some((meta, path)) = rec.split_once('\t')
+                && let Some(oid) = meta.split(' ').nth(2)
+            {
+                m.insert(path.to_string(), oid.to_string());
+            }
+        }
+    }
+    m
+}
+
+/// Файли теки-сироти, які не збережені: не ігноровані `.gitignore` головного дерева і не збігаються побайтно
+/// з blob того самого шляху в origin/<base> чи в верхівці гілки.
+fn unsaved_files(ctx: &Ctx, dir: &str, branch: &str) -> Vec<String> {
+    let root = ctx.main_root.as_str();
+    let mut files = Vec::new();
+    let mut unsaved = Vec::new();
+    files_under(Path::new(dir), Path::new(dir), &mut files, &mut unsaved);
+    files.sort();
+    let mut input = Vec::new();
+    for f in &files {
+        input.extend_from_slice(f.as_bytes());
+        input.push(0);
+    }
+    let ignored: HashSet<String> = match pg_in(
+        &["check-ignore", "--stdin", "-z", "--no-index"],
+        root,
+        &input,
+    ) {
+        Some(o) => String::from_utf8_lossy(&o)
+            .split('\0')
+            .map(str::to_string)
+            .collect(),
+        // 1 — нічого не ігнорується (pg_in бачить його як невдачу); інше — теж «не збережено».
+        None => HashSet::new(),
+    };
+    let rest: Vec<&String> = files.iter().filter(|f| !ignored.contains(*f)).collect();
+    if !rest.is_empty() {
+        let mut refs = vec![tree_blobs(root, &format!("origin/{}", ctx.base))];
+        for r in [
+            format!("refs/heads/{branch}"),
+            format!("refs/remotes/origin/{branch}"),
+        ] {
+            if pg(&["rev-parse", "--verify", "--quiet", &r], root).ok {
+                refs.push(tree_blobs(root, &r));
+                break;
+            }
+        }
+        let mut paths = String::new();
+        for f in &rest {
+            paths.push_str(&format!("{}/{f}\n", dir.replace('\\', "/")));
+        }
+        let hashes = pg_in(
+            &["hash-object", "--no-filters", "--stdin-paths"],
+            root,
+            paths.as_bytes(),
+        )
+        .map(|o| {
+            String::from_utf8_lossy(&o)
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+        for (i, f) in rest.iter().enumerate() {
+            let h = hashes.get(i);
+            let saved = h.is_some_and(|h| refs.iter().any(|m| m.get(*f) == Some(h)));
+            if !saved {
+                unsaved.push((*f).clone());
+            }
+        }
+    }
+    unsaved
+}
+
 /// `cleanup` без шляху: теки в `<worktrees.root>`, яких git не знає і де немає `.git` (залишок після збою
 /// видалення worktree). Видаляє лише ті, чия гілка злита чи відсутня.
 fn cleanup_orphans(ctx: &Ctx) -> R<i32> {
@@ -1913,16 +2014,25 @@ fn cleanup_orphans(ctx: &Ctx) -> R<i32> {
         })
         .unwrap_or_default();
     names.sort();
+    let candidates: Vec<(String, String)> = names
+        .into_iter()
+        .filter(|n| n != SCRATCH_DIR)
+        .map(|n| {
+            let d = format!("{}\\{n}", owned.trim_end_matches('\\'));
+            (n, d)
+        })
+        .filter(|(_, d)| {
+            !registered.iter().any(|w| same(&w.path, d)) && !Path::new(d).join(".git").exists()
+        })
+        .collect();
+    if !candidates.is_empty() && !pg(&["fetch", "-q", "origin"], root).ok {
+        return Err(not_checked(
+            "cleanup: fetch не вдався — теки-сироти не чіпаю",
+        ));
+    }
     let mut stuck = false;
     let mut found = 0;
-    for name in names {
-        if name == SCRATCH_DIR {
-            continue;
-        }
-        let dir = format!("{}\\{name}", owned.trim_end_matches('\\'));
-        if registered.iter().any(|w| same(&w.path, &dir)) || Path::new(&dir).join(".git").exists() {
-            continue;
-        }
+    for (name, dir) in candidates {
         found += 1;
         let Some(branch) = orphan_branch(&name) else {
             say(&format!(
@@ -1933,6 +2043,16 @@ fn cleanup_orphans(ctx: &Ctx) -> R<i32> {
         if !branch_gone_or_merged(ctx, &branch) {
             say(&format!(
                 "cleanup: тека-сирота {dir} — гілка {branch} не злита, лишаю"
+            ));
+            continue;
+        }
+        let unsaved = unsaved_files(ctx, &dir, &branch);
+        if !unsaved.is_empty() {
+            let head: Vec<&str> = unsaved.iter().take(3).map(String::as_str).collect();
+            say(&format!(
+                "cleanup: тека-сирота {dir} має незбережені файли ({}), лишаю: {}",
+                unsaved.len(),
+                head.join(", ")
             ));
             continue;
         }
