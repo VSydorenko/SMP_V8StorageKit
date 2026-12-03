@@ -28,7 +28,7 @@ pub const COMMAND: &str = "pr-gate";
 
 pub const USAGE: &str = r##"pr-gate <крок> …   <pr> типово — PR поточної гілки
 
-  pr-gate land <pr> [-MergeableTimeout <с>]
+  pr-gate land <pr> [-MergeableTimeout <с>] [-CiTimeout <с>] [-AllowNoCi]
                            злиття -> оновити головний checkout -> after-merge -> cleanup -> гілка -> prune;
                            рядок на крок; повторний запуск продовжує після збою
   pr-gate open [-Draft] [-Base <b>] [-Title <т>] [-BodyFile <ф>]
@@ -44,14 +44,14 @@ pub const USAGE: &str = r##"pr-gate <крок> …   <pr> типово — PR п
                            потік змін стану PR серії, рядок на подію (для Monitor)
   pr-gate help [profile]   кожен крок докладно; поля профілю
 
-Параметри: -MergeableTimeout (land); -Draft -Base -Title -BodyFile (open); -Resume (start);
+Параметри: -MergeableTimeout -CiTimeout -AllowNoCi (land); -Draft -Base -Title -BodyFile (open); -Resume (start);
 -Squash -Merge (land); -Sessions -BranchRe -Interval -Timeout (watch).
 Коди виходу: 0 виконано; 1 збій; 2 помилка виклику; 3 не перевірено (поле профілю, gh відсутній чи
 не залогінений, GitHub ще рахує mergeable)."##;
 
 const DETAIL_USAGE: &str = r##"pr-gate <крок> …
 
-  pr-gate land <pr> [-Squash|-Merge] [-MergeableTimeout <с>=120]
+  pr-gate land <pr> [-Squash|-Merge] [-MergeableTimeout <с>=120] [-CiTimeout <с>] [-AllowNoCi]
         уся посадка, рядок на крок: draft позначається готовим -> злиття (pr.mergeMethod; повторює,
         поки GitHub каже mergeable UNKNOWN, зупиняється одразу на CONFLICTING) -> fast-forward
         головного checkout до origin/<base> (лише коли він чистий і на <base>; у workspace.mode =
@@ -68,7 +68,15 @@ const DETAIL_USAGE: &str = r##"pr-gate <крок> …
         pr.afterMerge, чиї шляхи збігаються зі злитими (код 1, якщо котрась упала). prune —
         видаляє локальні гілки, злиті в origin/<base> (вміщені або голова злитого PR); ніколи
         захищені (main, base, ціль origin/HEAD), гілку worktree і гілку з комітами після злиття
-        PR. Прогонів CI не дивиться: workflow немає.
+        PR. Перевірок CI типово не дивиться (ADR-0005: у самого kit workflow немає); за pr.ci.required =
+        true перед злиттям чекає зелених перевірок голови PR (statusCheckRollup тієї самої відповіді gh,
+        з якої береться --match-head-commit): червоні — зупинка кодом 1 з іменами перевірок; незавершені
+        — чекання до стелі (pr.ci.timeout, типово 900 с; -CiTimeout її перекриває), стеля вичерпана —
+        код 3; перевірок немає зовсім — після короткого чекання (до 120 с: CI міг ще не стартувати)
+        код 3 з next: ... -AllowNoCi. -AllowNoCi діє лише на «перевірок немає» (PR без workflow, наприклад
+        фільтр paths для документів), друкує рядок "merge: CI none — злито з -AllowNoCi"; на червоні й
+        незавершені не діє. pr.ci.required береться зі злитих шарів профілю АБО з профілю на origin/<base>:
+        гілка задачі не вимикає власну перевірку.
         Оновлення головного checkout, коли PR змінює bin/kit.exe: старий файл відсувається в
         bin/kit.old (працюючий exe Windows дозволяє перейменувати), git записує новий, сума sha256
         звіряється з origin/<base>; якщо git усе ж не записав, а розходиться лише bin/kit.exe —
@@ -87,7 +95,8 @@ const DETAIL_USAGE: &str = r##"pr-gate <крок> …
         push поточної гілки в гілку з тим самим іменем на origin (ніколи force; відмовляє на base з
         профілю, на -Base, на main і на цілі origin/HEAD), створює PR (-Draft: як draft) або бере відкритий; друкує URL і draft/ready
   pr-gate ready [<pr>]
-        позначити draft-PR готовим (gh pr ready); нічого робити, коли він уже готовий
+        позначити draft-PR готовим (gh pr ready); нічого робити, коли він уже готовий. За
+        pr.ci.required = true друкує ще рядок "CI #N: <pass|fail|pending|none>"; код виходу не міняє
   pr-gate cleanup <worktree>
         git worktree remove (без --force); git-ignored теки журналів (.agents/out/, .agents/sdd/,
         .superpowers/) зникають разом з ним, копії немає; потім видаляє локальну гілку worktree,
@@ -98,15 +107,16 @@ const DETAIL_USAGE: &str = r##"pr-gate <крок> …
   pr-gate scratch rm <шлях>
         force-видаляє його; відмовляє на будь-яке дерево, якого scratch add не робив
   pr-gate watch (-Sessions <файл> | -BranchRe <вираз>) [-Interval <с>=60] [-Timeout <с>]
-        рядок на PR серії: "#N <open|merged|closed> <draft|ready> <head7>[ conflict]" (conflict —
-        mergeable CONFLICTING; CI не дивиться: workflow немає). Гілки — файл сесій session-board
+        рядок на PR серії: "#N <open|merged|closed> <draft|ready> <head7>[ <ci>][ conflict]" (conflict —
+        mergeable CONFLICTING; <ci> — pass|fail|pending|none, лише за pr.ci.required = true: те саме
+        поле statusCheckRollup у тому самому gh pr list). Гілки — файл сесій session-board
         (JSON { "<сесія>": "<гілка>" | { "branch", "role" } }, читається раз) або вираз над назвою
         head-гілки — рівно одне з двох. Один виклик gh pr list на прохід. Перший успішний прохід
         друкує лише open PR і завершується рядком "watching <N> open PR(s), <M> merged/closed not
         shown" або "no matching PRs" — тиша від старту означає збій; далі — лише змінені рядки
         (open -> merged теж). Збій gh цикл не зупиняє: перший збій — рядок "gh failing: <причина>"
         (та сама причина вдруге не друкується), відновлення — "gh ok". Власного кінця немає (зупиняє
-        викликач, напр. Monitor); -Timeout завершує з кодом 0. Профілю не читає
+        викликач, напр. Monitor); -Timeout завершує з кодом 0. Профіль читає лише заради pr.ci.required (не прочитався — без колонки CI)
 
 <pr> типово — PR поточної гілки. Нічого не примушує force: ні push, ні видалення гілок.
 Коди виходу: 0 виконано; 1 збій (не зливається, помилка git чи gh, лишився крок land);
@@ -117,6 +127,8 @@ const PROFILE_USAGE: &str = r##"Профіль .agents/kit.profile.json (шар�
   pr.base         гілка                 (open, start, land; типово "main"; -Base у open сильніший)
   pr.mergeMethod  "squash"|"merge"      (land, якщо не задано прапорець)
   pr.afterMerge   [{ paths: [glob], run: [argv] }]   (land, крок after-merge; argv без shell, у корені репо)
+  pr.ci.required  true|false            (land, ready, watch; типово false — перевірок CI не дивиться)
+  pr.ci.timeout   секунди               (land, якщо pr.ci.required; типово 900; -CiTimeout сильніший)
   worktrees.root  шлях                  (start, scratch; типово ".worktrees", відносно головного checkout, git-ignored)"##;
 
 /// Теки, що зникають разом із worktree: робоче kit і стара тека журналів до переїзду в .agents/.
@@ -148,6 +160,8 @@ pub struct Opts {
     pub merge: bool,
     pub resume: bool,
     pub mergeable_timeout: Option<String>,
+    pub ci_timeout: Option<String>,
+    pub allow_no_ci: bool,
     pub sessions: Option<String>,
     pub branch_re: Option<String>,
     pub interval: Option<String>,
@@ -225,6 +239,115 @@ struct Ctx {
     mode: Option<String>,
     after_merge: Value,
     out_dir: Option<String>,
+    /// `pr.ci.required` (#316): перевіряти CI голови PR. Типово false — поведінка без змін.
+    ci_required: bool,
+    /// Стеля чекання CI в секундах (`pr.ci.timeout`, `-CiTimeout`).
+    ci_timeout: f64,
+    /// `-AllowNoCi`: дозволяє злиття лише коли перевірок немає зовсім (стан `none`).
+    allow_no_ci: bool,
+}
+
+// ---------------------------------------------------------------------------------------------
+// CI (#316)
+//
+// План: ключ `pr.ci.required` (типово вимкнено; для land — також значення з профілю на origin/<base>, щоб PR
+// не вимкнув власну перевірку), `pr.ci.timeout` (типово 900 с). Стан береться з `statusCheckRollup` того ж
+// `gh pr view`/`gh pr list`, з якого береться голова PR, тож `--match-head-commit` прив'язаний до
+// перевіреної голови. land: pass — далі; fail — код 1 з іменами; pending до стелі — код 3; none — код 3 після
+// короткого чекання (CI міг ще не стартувати), якщо не `-AllowNoCi`. ready друкує стан, watch додає колонку.
+
+const CI_DEFAULT_TIMEOUT: f64 = 900.0;
+const CI_POLL_MAX: f64 = 15.0;
+/// Скільки чекати появи перших перевірок, перш ніж вважати стан `none` остаточним.
+const CI_NONE_GRACE: f64 = 120.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ci {
+    Pass,
+    Fail,
+    Pending,
+    None,
+}
+
+impl Ci {
+    fn word(self) -> &'static str {
+        match self {
+            Ci::Pass => "pass",
+            Ci::Fail => "fail",
+            Ci::Pending => "pending",
+            Ci::None => "none",
+        }
+    }
+}
+
+/// Стан CI з `statusCheckRollup` (порт `ciState` agent-kit): (стан, імена червоних, кількість перевірок).
+/// Порожньо чи немає поля — `none`: не зелене, CI міг ще не стартувати. Червона перевірка перемагає
+/// незавершені. SKIPPED і NEUTRAL — не червоні.
+fn ci_state(rollup: Option<&Value>) -> (Ci, Vec<String>, usize) {
+    let Some(items) = rollup.and_then(Value::as_array).filter(|a| !a.is_empty()) else {
+        return (Ci::None, Vec::new(), 0);
+    };
+    let mut pending = false;
+    let mut failed: Vec<String> = Vec::new();
+    for c in items {
+        let up = |k: &str| {
+            c.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_uppercase()
+        };
+        let conclusion = up("conclusion");
+        let s = if conclusion.is_empty() {
+            up("state")
+        } else {
+            conclusion
+        };
+        let status = up("status");
+        if matches!(
+            s.as_str(),
+            "FAILURE" | "ERROR" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
+        ) {
+            let name = ["name", "context"]
+                .iter()
+                .find_map(|k| c.get(*k).and_then(Value::as_str).filter(|n| !n.is_empty()))
+                .unwrap_or("?");
+            failed.push(name.to_string());
+        } else if (!status.is_empty() && status != "COMPLETED")
+            || s == "PENDING"
+            || s == "EXPECTED"
+            || s.is_empty()
+        {
+            pending = true;
+        }
+    }
+    let state = if !failed.is_empty() {
+        Ci::Fail
+    } else if pending {
+        Ci::Pending
+    } else {
+        Ci::Pass
+    };
+    (state, failed, items.len())
+}
+
+/// `pr.ci.required` з профілю: відсутнє — false; не булеве — «не перевірено».
+fn ci_required_of(v: Option<&Value>) -> R<bool> {
+    match v {
+        None => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(not_checked(
+            "pr.ci.required має бути true або false".to_string(),
+        )),
+    }
+}
+
+/// Стеля чекання CI в секундах: число від 0 до 86400.
+fn ci_seconds(raw: &str, what: &str) -> R<f64> {
+    raw.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 0.0 && *n <= 86400.0)
+        .ok_or_else(|| usage_err(format!("{what}: потрібне число секунд (до 86400)")))
 }
 
 fn assert_workspace_mode(v: Option<&Value>) -> R<String> {
@@ -692,7 +815,11 @@ fn open(ctx: &Ctx, o: &Opts) -> R<i32> {
 }
 
 fn ready(ctx: &Ctx, pr: Option<&str>) -> R<i32> {
-    let p = get_pr(ctx, pr, &["number", "state", "isDraft"])?;
+    let mut fields = vec!["number", "state", "isDraft"];
+    if ctx.ci_required {
+        fields.push("statusCheckRollup");
+    }
+    let p = get_pr(ctx, pr, &fields)?;
     let n = p.number();
     if p.s("state") != "OPEN" {
         return Err(refusal(format!(
@@ -705,6 +832,15 @@ fn ready(ctx: &Ctx, pr: Option<&str>) -> R<i32> {
     } else {
         gh_run(ctx, &["pr", "ready", &n])?;
         say(&format!("готово: #{n} позначено готовим до рев'ю"));
+    }
+    if ctx.ci_required {
+        let (st, failed, total) = ci_state(p.v.get("statusCheckRollup"));
+        let detail = match st {
+            Ci::Fail => format!(" ({})", failed.join(", ")),
+            Ci::None => String::new(),
+            _ => format!(" ({total})"),
+        };
+        say(&format!("CI #{n}: {}{detail}", st.word()));
     }
     say_next(&format!("pr-gate land {n}"));
     Ok(0)
@@ -1218,7 +1354,10 @@ fn run_argv(argv: &[String], cwd: &str) -> Ran {
 
 /// `pr.afterMerge`, яку land виконує: лише з проєктного профілю на коміті головної гілки, який назвав сам
 /// origin (ls-remote --symref). Повертає (записи, ref, чи шари профілю дають інше значення).
-fn reviewed_after_merge(main_root: &str, layered: Option<&Value>) -> R<(Value, String, bool)> {
+fn reviewed_after_merge(
+    main_root: &str,
+    layered: Option<&Value>,
+) -> R<(Value, String, bool, bool)> {
     let ls = pg(&["ls-remote", "--symref", "origin", "HEAD"], main_root);
     if !ls.ok {
         return Err(not_checked(format!(
@@ -1253,6 +1392,8 @@ fn reviewed_after_merge(main_root: &str, layered: Option<&Value>) -> R<(Value, S
         )));
     }
     let mut entries = Value::Array(Vec::new());
+    // pr.ci.required з профілю на головній гілці origin: гілка задачі не вимкне власну перевірку (#316).
+    let mut ci_committed = false;
     let show = pg(
         &["show", &format!("{sha}:.agents/kit.profile.json")],
         main_root,
@@ -1269,6 +1410,12 @@ fn reviewed_after_merge(main_root: &str, layered: Option<&Value>) -> R<(Value, S
         if let Some(a) = j.get("pr").and_then(|p| p.get("aftermerge")) {
             entries = a.clone();
         }
+        ci_committed = j
+            .get("pr")
+            .and_then(|p| p.get("ci"))
+            .and_then(|c| c.get("required"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     }
     let norm = |v: Option<&Value>| match v {
         None | Some(Value::Null) => Value::Array(Vec::new()),
@@ -1276,7 +1423,7 @@ fn reviewed_after_merge(main_root: &str, layered: Option<&Value>) -> R<(Value, S
         Some(v) => v.clone(),
     };
     let ignored = norm(layered) != norm(Some(&entries));
-    Ok((entries, format!("origin/{rf}"), ignored))
+    Ok((entries, format!("origin/{rf}"), ignored, ci_committed))
 }
 
 /// Проєктний крок після злиття: команда — argv без shell. Повертає число збоїв.
@@ -2170,6 +2317,56 @@ impl Land<'_> {
         }
     }
 
+    /// Чекає зелених перевірок голови PR (за `pr.ci.required`). Повертає свіжий PR і ознаку, що стан
+    /// `none` пропущено через `-AllowNoCi`. fail — код 1 з іменами; pending до стелі — код 3; none — код 3
+    /// після короткого чекання (CI міг ще не стартувати), якщо немає `-AllowNoCi`.
+    fn wait_ci(&mut self, pr: &str, fields: &[&str], first: Pr) -> R<(Pr, bool)> {
+        let ctx = self.ctx;
+        let n = first.number();
+        self.step = "merge";
+        let ceiling = ctx.ci_timeout;
+        let none_grace = ceiling.min(CI_NONE_GRACE);
+        let began = Instant::now();
+        let mut p = first;
+        loop {
+            let (st, failed, total) = ci_state(p.v.get("statusCheckRollup"));
+            let waited = began.elapsed().as_secs_f64();
+            match st {
+                Ci::Pass => {
+                    self.step_say(&format!("CI pass ({total})"));
+                    return Ok((p, false));
+                }
+                Ci::Fail => {
+                    let why = format!("CI red: {}", failed.join(", "));
+                    let next = format!("gh pr checks {n}, виправ, потім {}", self.rerun);
+                    return Err(self.stop(&why, &next, 1));
+                }
+                Ci::None if waited >= none_grace => {
+                    if ctx.allow_no_ci {
+                        return Ok((p, true));
+                    }
+                    let why = format!(
+                        "перевірок CI немає після {none_grace} с (workflow не стартував чи фільтр paths у workflow)"
+                    );
+                    let next = format!("{} -AllowNoCi", self.rerun);
+                    return Err(self.stop(&why, &next, 3));
+                }
+                Ci::Pending if waited >= ceiling => {
+                    let why = format!("CI не завершено після {ceiling} с");
+                    let next = self.rerun.clone();
+                    return Err(self.stop(&why, &next, 3));
+                }
+                _ => {}
+            }
+            let limit = if st == Ci::None { none_grace } else { ceiling };
+            let left = Duration::from_secs_f64((limit - waited).max(0.0));
+            // Період опитування — шоста частина стелі в межах 1..15 с: коротка стеля не чекає зайвого.
+            let poll = Duration::from_secs_f64((ceiling / 6.0).clamp(1.0, CI_POLL_MAX));
+            std::thread::sleep(left.min(poll));
+            p = get_pr(ctx, Some(pr), fields)?;
+        }
+    }
+
     fn body(&mut self, pr: &str, method: &str, timeout: f64) -> R<i32> {
         let ctx = self.ctx;
         let root = ctx.main_root.as_str();
@@ -2177,6 +2374,9 @@ impl Land<'_> {
         let shared = ctx.mode.as_deref() == Some("shared");
         let mut fields: Vec<&str> = MERGE_FIELDS.to_vec();
         fields.push("mergeCommit");
+        if ctx.ci_required {
+            fields.push("statusCheckRollup");
+        }
         let mut p = get_pr(ctx, Some(pr), &fields)?;
         // Межі злиття (форк, storage/*) — до будь-якої дії над PR, зокрема до позначки ready.
         if p.s("state") == "OPEN"
@@ -2260,6 +2460,13 @@ impl Land<'_> {
                     3,
                 ));
             }
+            // CI (#316): лише за pr.ci.required. Стан і голова — з однієї відповіді gh.
+            let mut no_ci_waived = false;
+            if ctx.ci_required {
+                let (np, waived) = self.wait_ci(pr, &fields, p)?;
+                p = np;
+                no_ci_waived = waived;
+            }
             let mut lines: Vec<String> = Vec::new();
             if let Err(e) = merge_checked(ctx, &p, method, &mut |l| lines.push(l.to_string())) {
                 let why = format!(
@@ -2279,6 +2486,9 @@ impl Land<'_> {
                 return Err(self.stop(&why, &next, e.code));
             }
             self.step_say(&lines.join("; "));
+            if no_ci_waived {
+                self.step_say("CI none — злито з -AllowNoCi");
+            }
         }
         self.done.push("merge".into());
 
@@ -2545,6 +2755,9 @@ fn land(ctx: &Ctx, pr: &str, method: &str, timeout: f64) -> R<i32> {
 // watch
 
 const WATCH_FIELDS: &str = "number,state,isDraft,headRefName,headRefOid,mergeable";
+/// Те саме плюс стан перевірок (`pr.ci.required`, #316): усе ще один `gh pr list` на прохід.
+const WATCH_FIELDS_CI: &str =
+    "number,state,isDraft,headRefName,headRefOid,mergeable,statusCheckRollup";
 
 /// Число секунд параметра watch: `None` — не задано.
 fn watch_secs(v: Option<&str>, name: &str, min: f64) -> R<Option<f64>> {
@@ -2557,8 +2770,8 @@ fn watch_secs(v: Option<&str>, name: &str, min: f64) -> R<Option<f64>> {
         .ok_or_else(|| usage_err(format!("{name}: потрібне число секунд від {min} до 86400")))
 }
 
-/// Рядок PR потоку `watch`: стан, draft, голова і конфлікт злиття (CI немає).
-fn watch_line(p: &Value) -> Option<(u64, String)> {
+/// Рядок PR потоку `watch`: стан, draft, голова, за `ci` — колонка CI (`pass|fail|pending|none`), конфлікт злиття.
+fn watch_line(p: &Value, ci: bool) -> Option<(u64, String)> {
     let n = p.get("number")?.as_u64()?;
     let state = p
         .get("state")
@@ -2576,7 +2789,12 @@ fn watch_line(p: &Value) -> Option<(u64, String)> {
     } else {
         ""
     };
-    Some((n, format!("#{n} {state} {draft} {head}{conflict}")))
+    let ci_col = if ci {
+        format!(" {}", ci_state(p.get("statusCheckRollup")).0.word())
+    } else {
+        String::new()
+    };
+    Some((n, format!("#{n} {state} {draft} {head}{ci_col}{conflict}")))
 }
 
 /// Потік змін PR серії: перший прохід — open і підсумок, далі лише змінені рядки. Збій gh цикл не
@@ -2600,6 +2818,12 @@ fn watch(cwd: &Path, o: &Opts) -> R<i32> {
             ));
         }
     };
+    // Профіль watch читає лише заради pr.ci.required; не прочитався (не git, зламаний шар) — ключ вимкнено.
+    let ci = profile::Profile::load(cwd)
+        .ok()
+        .and_then(|p| value(&p, "pr.ci.required").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let fields = if ci { WATCH_FIELDS_CI } else { WATCH_FIELDS };
     let interval = watch_secs(o.interval.as_deref(), "-Interval", 1.0)?.unwrap_or(60.0);
     let until = watch_secs(o.timeout.as_deref(), "-Timeout", 0.0)?
         .map(|t| Instant::now() + Duration::from_secs_f64(t));
@@ -2609,14 +2833,7 @@ fn watch(cwd: &Path, o: &Opts) -> R<i32> {
     let mut baselined = false;
     loop {
         let args = [
-            "pr",
-            "list",
-            "--state",
-            "all",
-            "--limit",
-            "100",
-            "--json",
-            WATCH_FIELDS,
+            "pr", "list", "--state", "all", "--limit", "100", "--json", fields,
         ];
         match gh::run_json(&args, cwd) {
             Ok(prs) => {
@@ -2626,7 +2843,7 @@ fn watch(cwd: &Path, o: &Opts) -> R<i32> {
                 let mut mine: Vec<(&Value, u64, String)> = prs
                     .iter()
                     .filter(|p| matches(p.get("headRefName").and_then(Value::as_str).unwrap_or("")))
-                    .filter_map(|p| watch_line(p).map(|(n, l)| (p, n, l)))
+                    .filter_map(|p| watch_line(p, ci).map(|(n, l)| (p, n, l)))
                     .collect();
                 mine.sort_by_key(|(_, n, _)| *n);
                 let mut open = 0usize;
@@ -2752,6 +2969,14 @@ pub fn run(cwd: &Path, pos: &[String], o: &Opts) -> R<i32> {
     if o.squash && o.merge {
         return Err(usage_err("використай -Squash або -Merge, не обидва"));
     }
+    if step != "land" && (o.ci_timeout.is_some() || o.allow_no_ci) {
+        return Err(usage_err("-CiTimeout і -AllowNoCi приймає лише land"));
+    }
+    let ci_override = o
+        .ci_timeout
+        .as_deref()
+        .map(|v| ci_seconds(v, "-CiTimeout"))
+        .transpose()?;
     if step == "watch" {
         if let Some(a) = arg {
             return Err(usage_err(format!(
@@ -2777,10 +3002,33 @@ pub fn run(cwd: &Path, pos: &[String], o: &Opts) -> R<i32> {
         None
     };
     let mut after_merge = Value::Array(Vec::new());
+    // #316: pr.ci.* читають land і ready; ключа немає — вимкнено, поведінка без змін.
+    let mut ci_required = false;
+    let mut ci_timeout = CI_DEFAULT_TIMEOUT;
+    if step == "land" || step == "ready" {
+        ci_required = ci_required_of(value(&prof, "pr.ci.required"))?;
+        if let Some(t) = value(&prof, "pr.ci.timeout") {
+            ci_timeout = t
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 0.0 && *n <= 86400.0)
+                .ok_or_else(|| {
+                    not_checked("pr.ci.timeout має бути числом секунд від 0 до 86400".to_string())
+                })?;
+        }
+    }
+    if let Some(v) = ci_override {
+        ci_timeout = v;
+    }
     if step == "land" {
-        let (entries, rf, ignored) =
+        let (entries, rf, ignored, ci_committed) =
             reviewed_after_merge(&main_root, value(&prof, "pr.afterMerge"))?;
         after_merge = entries;
+        if ci_committed && !ci_required {
+            say(&format!(
+                "pr.ci.required береться з .agents/kit.profile.json на {rf}: true; значення з шарів профілю чи гілки задачі його не вимикає"
+            ));
+        }
+        ci_required = ci_required || ci_committed;
         if ignored {
             say(&format!(
                 "pr.afterMerge береться лише з .agents/kit.profile.json на {rf}; значення з локального чи машинного профілю або з гілки задачі ігнорується"
@@ -2805,6 +3053,9 @@ pub fn run(cwd: &Path, pos: &[String], o: &Opts) -> R<i32> {
         mode,
         after_merge,
         out_dir,
+        ci_required,
+        ci_timeout,
+        allow_no_ci: o.allow_no_ci,
     };
 
     let mut method = String::new();
@@ -2902,6 +3153,28 @@ mod tests {
         for bad in ["", "../x", "a/../b", "C:/x", "/x", "a//b"] {
             assert_eq!(resolve_inside_path(bad, "f").unwrap_err().code, 3, "{bad}");
         }
+    }
+
+    #[test]
+    fn ci_state_classifies_rollup() {
+        let st = |j: &str| ci_state(Some(&serde_json::from_str::<Value>(j).unwrap()));
+        assert_eq!(st("[]").0, Ci::None);
+        assert_eq!(ci_state(None).0, Ci::None);
+        assert_eq!(
+            st(r#"[{"name":"a","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"b","status":"COMPLETED","conclusion":"SKIPPED"}]"#).0,
+            Ci::Pass
+        );
+        assert_eq!(
+            st(r#"[{"name":"a","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"b","status":"IN_PROGRESS","conclusion":""}]"#).0,
+            Ci::Pending
+        );
+        // Червоне перемагає незавершене; ім'я — name або context.
+        let (s, names, total) = st(
+            r#"[{"name":"build","status":"COMPLETED","conclusion":"FAILURE"},{"context":"lint","state":"ERROR"},{"name":"x","status":"QUEUED","conclusion":""}]"#,
+        );
+        assert_eq!((s, total), (Ci::Fail, 3));
+        assert_eq!(names, vec!["build", "lint"]);
+        assert_eq!(st(r#"[{"context":"c","state":"PENDING"}]"#).0, Ci::Pending);
     }
 
     #[test]
