@@ -27,7 +27,7 @@
     ],
     "Elicitation": [
       {
-        "matcher": ".*unica.*",
+        "matcher": "^plugin:unica:unica$",
         "hooks": [
           {
             "type": "command",

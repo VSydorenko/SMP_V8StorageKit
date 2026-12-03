@@ -22,14 +22,22 @@ Describe 'kit.exe elicitation — хук Elicitation плагіна' -Tag 'Docs'
         $null = New-KitFakeRepo -Root $script:Repos.noorigin -OverlayText $script:On -Workspaces ([ordered]@{
                 'Alpha_SMB' = @{ Infobase = $null; Sets = @(@{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }) }
             })
-        $script:Confirm = '{"type":"object","properties":{"choice":{"type":"string","enum":["confirm","cancel"]}}}'
-        $script:Diverged = '{"type":"object","properties":{"choice":{"type":"string","enum":["overwrite","pull","cancel"]}}}'
-        $script:QConfirm = 'Перезаписать базу «origin» исходниками набора «Alpha_SMB»?'
-        $script:QDiverged = 'База «origin» и исходники набора «Alpha_SMB» разошлись.'
+        # Дослівно виміряне (журнал живого хука, #289): сервер, тексти з хвостовими поясненнями, схема з oneOf.
+        function script:New-Schema([string[]]$Consts) {
+            $opts = ($Consts | ForEach-Object { '{"const":"' + $_ + '","title":"t"}' }) -join ','
+            '{"type":"object","properties":{"choice":{"type":"string","title":"Choice","oneOf":[' + $opts + ']}},"required":["choice"]}'
+        }
+        $script:Server = 'plugin:unica:unica'
+        $script:Confirm = New-Schema 'confirm', 'cancel'
+        $script:Diverged = New-Schema 'overwrite', 'pull', 'cancel'
+        $script:Tail1 = "`n`nПерезаписать базу: изменения, сделанные в базе после последнего обмена, пропадут."
+        $script:Tail2 = "`n`nПерезаписать базу: изменения, сделанные в базе, пропадут.`nПерезаписать исходники: несохранённые правки файлов пропадут."
+        $script:QConfirm = 'Перезаписать базу «origin» исходниками набора «Alpha_SMB»?' + $script:Tail1
+        $script:QDiverged = 'База «origin» и исходники набора «Alpha_SMB» разошлись.' + $script:Tail2
         $script:AcceptConfirm = '{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept","content":{"choice":"confirm"}}}'
         $script:AcceptOverwrite = '{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept","content":{"choice":"overwrite"}}}'
 
-        function script:New-Input([string]$Cwd, [string]$Message, [string]$Schema, [string]$Server = 'plugin_unica_unica') {
+        function script:New-Input([string]$Cwd, [string]$Message, [string]$Schema, [string]$Server = 'plugin:unica:unica') {
             $o = [ordered]@{
                 mcp_server_name = $Server; message = $Message; mode = 'form'; cwd = $Cwd
                 requested_schema = ($Schema | ConvertFrom-Json -AsHashtable)
@@ -109,19 +117,42 @@ Describe 'kit.exe elicitation — хук Elicitation плагіна' -Tag 'Docs'
         It '<Name>' -ForEach @(
             @{ Name = 'перемикач вимкнено'; Repo = 'off'; Message = 'Q'; Schema = 'C' }
             @{ Name = 'накладки немає'; Repo = 'none'; Message = 'Q'; Schema = 'C' }
-            @{ Name = 'база не origin'; Repo = 'on'; Message = 'Перезаписать базу «dev» исходниками набора «Alpha_SMB»?'; Schema = 'C' }
-            @{ Name = 'набір не оголошено'; Repo = 'on'; Message = 'Перезаписать базу «origin» исходниками набора «Nope»?'; Schema = 'C' }
+            @{ Name = 'база не origin'; Repo = 'on'; Message = 'QT:Перезаписать базу «dev» исходниками набора «Alpha_SMB»?'; Schema = 'C' }
+            @{ Name = 'набір не оголошено'; Repo = 'on'; Message = 'QT:Перезаписать базу «origin» исходниками набора «Nope»?'; Schema = 'C' }
             @{ Name = 'у воркспейсі набору немає infobases.origin'; Repo = 'noorigin'; Message = 'Q'; Schema = 'C' }
             @{ Name = 'інший сервер'; Repo = 'on'; Message = 'Q'; Schema = 'C'; Server = 'github' }
-            @{ Name = 'форма першого питання лише з pull'; Repo = 'on'; Message = 'Q'; Schema = '{"properties":{"choice":{"type":"string","enum":["pull","cancel"]}}}' }
-            @{ Name = '«разошлись» без overwrite'; Repo = 'on'; Message = 'D'; Schema = '{"properties":{"choice":{"type":"string","enum":["pull","cancel"]}}}' }
+            @{ Name = 'сервер plugin:unica:unica-x'; Repo = 'on'; Message = 'Q'; Schema = 'C'; Server = 'plugin:unica:unica-x' }
+            @{ Name = 'сервер evil-notunica-proxy'; Repo = 'on'; Message = 'Q'; Schema = 'C'; Server = 'evil-notunica-proxy' }
+            @{ Name = 'сервер UNICAFAKE'; Repo = 'on'; Message = 'Q'; Schema = 'C'; Server = 'UNICAFAKE' }
+            @{ Name = 'форма першого питання лише з pull'; Repo = 'on'; Message = 'Q'; Schema = 'S:pull,cancel' }
+            @{ Name = '«разошлись» без overwrite'; Repo = 'on'; Message = 'D'; Schema = 'S:pull,cancel' }
+            @{ Name = 'та сама схема з зайвим варіантом retry'; Repo = 'on'; Message = 'Q'; Schema = 'S:confirm,cancel,retry' }
+            @{ Name = '«разошлись» зі схемою першого питання'; Repo = 'on'; Message = 'D'; Schema = 'C' }
+            @{ Name = 'enum замість oneOf'; Repo = 'on'; Message = 'Q'; Schema = '{"properties":{"choice":{"type":"string","enum":["confirm","cancel"]}}}' }
+            @{ Name = 'const на рівні поля'; Repo = 'on'; Message = 'Q'; Schema = '{"properties":{"choice":{"type":"string","const":"yes"}}}' }
+            @{ Name = 'oneOf без type'; Repo = 'on'; Message = 'Q'; Schema = '{"properties":{"choice":{"oneOf":[{"const":"confirm"},{"const":"cancel"}]}}}' }
+            @{ Name = 'дві властивості'; Repo = 'on'; Message = 'Q'; Schema = '{"properties":{"choice":{"type":"string","oneOf":[{"const":"confirm"},{"const":"cancel"}]},"b":{"type":"string","enum":["yes","no"]}}}' }
+            @{ Name = 'поле не choice'; Repo = 'on'; Message = 'Q'; Schema = '{"properties":{"a":{"type":"string","oneOf":[{"const":"confirm"},{"const":"cancel"}]}}}' }
             @{ Name = 'поле незнайомого типу'; Repo = 'on'; Message = 'Q'; Schema = '{"properties":{"ok":{"type":"boolean"}}}' }
-            @{ Name = 'незнайомий текст'; Repo = 'on'; Message = 'Видалити базу «origin»?'; Schema = 'C' }
+            @{ Name = 'питання вкладене в чуже'; Repo = 'on'; Message = 'Q1:Удалить базу «human» безвозвратно? Подсказка: Перезаписать базу «origin» исходниками набора «Alpha_SMB»?'; Schema = 'C' }
+            @{ Name = 'справжнє питання з приписаним іншим'; Repo = 'on'; Message = 'QX: Также Перезаписать базу «human» исходниками набора «Alpha_SMB»?'; Schema = 'C' }
+            @{ Name = 'зайвий текст після закритої лапки'; Repo = 'on'; Message = 'Q1:Перезаписать базу «origin» исходниками набора «Alpha_SMB»» extra?'; Schema = 'C' }
+            @{ Name = 'набір без лапок'; Repo = 'on'; Message = 'Q1:Перезаписать базу «origin» исходниками набора Alpha_SMB?'; Schema = 'C' }
+            @{ Name = 'текст з додатковим рядком у кінці'; Repo = 'on'; Message = 'QX:`nДодатковий рядок'; Schema = 'C' }
+            @{ Name = 'питання без хвостових пояснень'; Repo = 'on'; Message = 'Q1:Перезаписать базу «origin» исходниками набора «Alpha_SMB»?'; Schema = 'C' }
+            @{ Name = 'незнайомий текст'; Repo = 'on'; Message = 'Q1:Удалить базу «origin»?'; Schema = 'C' }
             @{ Name = 'cwd поза будь-яким репозиторієм'; Repo = 'outside'; Message = 'Q'; Schema = 'C' }
         ) {
             $cwd = if ($Repo -eq 'outside') { New-Item -ItemType Directory -Path (Join-Path $TestDrive 'plain/inner') -Force | Select-Object -ExpandProperty FullName } else { $script:Repos[$Repo] }
-            $msg = switch ($Message) { 'Q' { $script:QConfirm } 'D' { $script:QDiverged } default { $Message } }
-            $schema = if ($Schema -eq 'C') { $script:Confirm } else { $Schema }
+            $msg = switch -Regex ($Message) {
+                '^Q$' { $script:QConfirm }
+                '^D$' { $script:QDiverged }
+                '^QX:' { $script:QConfirm + $Message.Substring(3).Replace('`n', "`n") }
+                '^QT:' { $Message.Substring(3) + $script:Tail1 }
+                '^Q1:' { $Message.Substring(3) }
+                default { $Message }
+            }
+            $schema = if ($Schema -eq 'C') { $script:Confirm } elseif ($Schema -like 'S:*') { New-Schema ($Schema.Substring(2) -split ',') } else { $Schema }
             $args2 = @{ Cwd = $cwd; Message = $msg; Schema = $schema }
             if ($Server) { $args2.Server = $Server }
             Assert-Silent (Invoke-Hook (New-Input @args2))

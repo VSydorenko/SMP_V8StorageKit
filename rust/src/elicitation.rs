@@ -3,15 +3,14 @@
 // Уніка питає людину про перезапис бази агента `origin` (MCP elicitation): `push` з `force:true` і кроки після
 // `sync`/`verify`. Питання зупиняє нічну роботу й тримає спільну базу. Хук відповідає «так» ЛИШЕ коли виконано всі
 // умови разом (docs/unica-contract.md F2):
-//   1. сервер — Уніка;
-//   2. текст — одне з двох відомих питань («Перезаписать базу «X» исходниками набора «S»» чи «База «X» и исходники
-//      набора «S» разошлись»);
+//   1. сервер — рівно `plugin:unica:unica`;
+//   2. текст — ПОВНІСТЮ одне з двох виміряних питань (з хвостовими поясненнями, без зайвого до чи після);
 //   3. `cwd` лежить у репозиторії з `v8storagekit.yaml`, а в накладці цього репозиторію (`v8storagekit.local.yaml`,
 //      для linked worktree без накладки — у головному checkout) стоїть `agentBase.autoConfirmOverwrite: true`;
 //   4. `X` = `origin`, набір `S` оголошено в `v8project.yaml` воркспейсу маніфесту цього репозиторію, і в ТОМУ САМОМУ
 //      воркспейсі оголошено базу `infobases.origin`;
-//   5. схема форми зрозуміла: на першому питанні — лише позитивне значення `confirm`, на «разошлись» — лише
-//      `overwrite`; `pull` не обирається ніколи.
+//   5. схема — рівно одне поле `choice` (string, oneOf) з варіантами {confirm, cancel} для першого питання і
+//      {overwrite, pull, cancel} для другого; відповідь `confirm`/`overwrite`, `pull` не обирається ніколи.
 // Будь-що інше, а також будь-яка помилка (нечитабельний stdin, YAML, відсутні файли) — нічого не друкуємо й
 // виходимо з кодом 0: Claude Code тоді показує діалог людині (fail-closed). Кожне рішення пишеться рядком JSON у
 // `<репозиторій>/.agents/out/elicitation.log`; помилка запису журналу рішення не міняє.
@@ -39,7 +38,7 @@ const AGENT_BASE: &str = "origin";
 pub enum Kind {
     /// «Перезаписать базу «X» исходниками набора «S»?» — `confirm` / `cancel`.
     Confirm,
-    /// «База «X» и исходники набора «S» разошлись» — `overwrite` / `pull` / `cancel`.
+    /// «База «X» и исходники набора «S» разошлись.» — `overwrite` / `pull` / `cancel`.
     Diverged,
 }
 
@@ -50,74 +49,68 @@ pub struct Question {
     pub source_set: String,
 }
 
-/// Розпізнає одне з двох відомих питань; інший текст — `None`.
+/// Єдине ім'я MCP-сервера Уніки, на яке хук відповідає (вимір журналу живого хука власника, #289).
+const SERVER: &str = "plugin:unica:unica";
+
+/// Точні шаблони двох питань (вимір: повний `message` з хвостовими поясненнями); `S` і база — `[^«»\r\n]+`.
+const CONFIRM_RE: &str = "^Перезаписать базу «([^«»\\r\\n]+)» исходниками набора «([^«»\\r\\n]+)»\\?\n\nПерезаписать базу: изменения, сделанные в базе после последнего обмена, пропадут\\.$";
+const DIVERGED_RE: &str = "^База «([^«»\\r\\n]+)» и исходники набора «([^«»\\r\\n]+)» разошлись\\.\n\nПерезаписать базу: изменения, сделанные в базе, пропадут\\.\nПерезаписать исходники: несохранённые правки файлов пропадут\\.$";
+
+/// Розпізнає одне з двох питань: увесь текст (після `\r\n`→`\n` і обрізання кінцевих пробілів) мусить збігтися
+/// з шаблоном; текст із чимось зайвим до чи після — `None`.
 pub fn parse_question(message: &str) -> Option<Question> {
-    let confirm =
-        Regex::new(r"Перезаписать\s+базу\s+«([^»]+)»\s+исходниками\s+набора\s+«?([^»?\s]+)")
-            .ok()?;
-    let diverged =
-        Regex::new(r"База\s+«([^»]+)»\s+и\s+исходники\s+набора\s+«([^»]+)»\s+разошлись").ok()?;
-    let (kind, caps) = if let Some(c) = confirm.captures(message) {
-        (Kind::Confirm, c)
-    } else {
-        (Kind::Diverged, diverged.captures(message)?)
-    };
-    Some(Question {
-        kind,
-        base: caps.get(1)?.as_str().to_string(),
-        source_set: caps.get(2)?.as_str().to_string(),
-    })
+    let text = message.replace("\r\n", "\n");
+    let text = text.trim_end();
+    for (kind, pattern) in [(Kind::Confirm, CONFIRM_RE), (Kind::Diverged, DIVERGED_RE)] {
+        if let Some(caps) = Regex::new(pattern).ok()?.captures(text) {
+            return Some(Question {
+                kind,
+                base: caps.get(1)?.as_str().to_string(),
+                source_set: caps.get(2)?.as_str().to_string(),
+            });
+        }
+    }
+    None
 }
 
-/// Чи значення варіанта — «так» для цього питання. `pull` не підходить жодному.
-fn accepts(kind: Kind, value: &str) -> bool {
+/// Варіанти, які Уніка пропонує на це питання, і відповідь «так».
+fn expected(kind: Kind) -> (&'static [&'static str], &'static str) {
     match kind {
-        Kind::Diverged => value == "overwrite",
-        Kind::Confirm => matches!(
-            value.trim().to_lowercase().as_str(),
-            "confirm" | "confirmed" | "yes" | "y" | "ok" | "accept" | "approve" | "да" | "так"
-        ),
+        Kind::Confirm => (&["confirm", "cancel"], "confirm"),
+        Kind::Diverged => (&["overwrite", "pull", "cancel"], "overwrite"),
     }
 }
 
-/// Відповідь за схемою форми; `None` — схема незнайома (діалог людині). Кожне поле мусить бути рядком з
-/// переліком (`const`/`enum`/`oneOf[].const`), де рівно одне допустиме значення.
+/// Відповідь за схемою форми; `None` — схема не та, що виміряно (діалог людині). Рівно одне поле `choice`,
+/// `type: "string"`, `oneOf` з `const`, множина яких РІВНО збігається з очікуваною для питання (`title` ігнорується).
+/// `enum`, `const` на рівні поля, інші поля й відсутній `type` — `None`.
 pub fn build_content(kind: Kind, schema: &Value) -> Option<Map<String, Value>> {
     let props = schema.get("properties")?.as_object()?;
-    if props.is_empty() {
+    if props.len() != 1 {
+        return None;
+    }
+    let spec = props.get("choice")?.as_object()?;
+    if spec.get("type")?.as_str()? != "string"
+        || spec.contains_key("enum")
+        || spec.contains_key("const")
+    {
+        return None;
+    }
+    let options = spec.get("oneOf")?.as_array()?;
+    let mut consts: Vec<&str> = Vec::new();
+    for o in options {
+        consts.push(o.get("const")?.as_str()?);
+    }
+    let (want, answer) = expected(kind);
+    let mut got = consts.clone();
+    got.sort_unstable();
+    let mut want_sorted = want.to_vec();
+    want_sorted.sort_unstable();
+    if got != want_sorted {
         return None;
     }
     let mut content = Map::new();
-    for (key, spec) in props {
-        let spec = spec.as_object()?;
-        if let Some(t) = spec.get("type")
-            && t.as_str()? != "string"
-        {
-            return None;
-        }
-        let mut values: Vec<&str> = Vec::new();
-        if let Some(c) = spec.get("const") {
-            values.push(c.as_str()?);
-        }
-        if let Some(e) = spec.get("enum") {
-            for x in e.as_array()? {
-                values.push(x.as_str()?);
-            }
-        }
-        if let Some(o) = spec.get("oneOf") {
-            for x in o.as_array()? {
-                values.push(x.get("const")?.as_str()?);
-            }
-        }
-        let mut hits: Vec<&str> = values.into_iter().filter(|v| accepts(kind, v)).collect();
-        hits.dedup();
-        hits.sort_unstable();
-        hits.dedup();
-        if hits.len() != 1 {
-            return None;
-        }
-        content.insert(key.clone(), Value::String(hits[0].to_string()));
-    }
+    content.insert("choice".into(), Value::String(answer.to_string()));
     Some(content)
 }
 
@@ -228,7 +221,7 @@ fn decide(v: &Value, repo: &Repo, entry: &mut Map<String, Value>) -> Result<Stri
 pub fn run(input: &str) -> Option<String> {
     let v: Value = serde_json::from_str(input).ok()?;
     let server = v.get("mcp_server_name").and_then(Value::as_str)?;
-    if !server.to_lowercase().contains("unica") {
+    if server != SERVER {
         return None;
     }
     let cwd = PathBuf::from(v.get("cwd").and_then(Value::as_str)?);
@@ -323,60 +316,93 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const Q1: &str = "Перезаписать базу «origin» исходниками набора «S»?\n\nПерезаписать базу: изменения, сделанные в базе после последнего обмена, пропадут.";
+    const Q2: &str = "База «origin» и исходники набора «S» разошлись.\n\nПерезаписать базу: изменения, сделанные в базе, пропадут.\nПерезаписать исходники: несохранённые правки файлов пропадут.";
+
     #[test]
-    fn parses_both_questions_and_rejects_others() {
-        let q = parse_question("Перезаписать базу «origin» исходниками набора «cfe»?").unwrap();
+    fn parses_exact_questions_only() {
+        let q = parse_question(Q1).unwrap();
         assert_eq!(
             (q.kind, q.base.as_str(), q.source_set.as_str()),
-            (Kind::Confirm, "origin", "cfe")
+            (Kind::Confirm, "origin", "S")
         );
-        let q = parse_question("База «origin» и исходники набора «cf» разошлись.").unwrap();
+        let q = parse_question(&format!("{}\r\n", Q2.replace('\n', "\r\n"))).unwrap();
         assert_eq!(
             (q.kind, q.base.as_str(), q.source_set.as_str()),
-            (Kind::Diverged, "origin", "cf")
+            (Kind::Diverged, "origin", "S")
         );
-        assert!(parse_question("Удалить базу «origin»?").is_none());
-        assert!(parse_question("").is_none());
-    }
-
-    #[test]
-    fn confirm_accepts_only_positive_value() {
-        let s = json!({"properties":{"choice":{"type":"string","enum":["confirm","cancel"]}}});
-        let c = build_content(Kind::Confirm, &s).unwrap();
-        assert_eq!(c["choice"], "confirm");
-        // Лише перелік без позитивного — діалог; `pull`/`overwrite` на першому питанні не обираються.
-        for e in [json!(["pull", "cancel"]), json!(["overwrite", "pull"])] {
-            let s = json!({"properties":{"choice":{"type":"string","enum":e}}});
-            assert!(build_content(Kind::Confirm, &s).is_none());
-        }
-    }
-
-    #[test]
-    fn diverged_accepts_only_overwrite_never_pull() {
-        let s = json!({"properties":{"choice":{"type":"string","oneOf":[
-            {"const":"overwrite","title":"x"},{"const":"pull"},{"const":"cancel"}]}}});
-        assert_eq!(
-            build_content(Kind::Diverged, &s).unwrap()["choice"],
-            "overwrite"
-        );
-        for e in [json!(["pull", "cancel"]), json!(["confirm", "cancel"])] {
-            let s = json!({"properties":{"choice":{"type":"string","enum":e}}});
-            assert!(build_content(Kind::Diverged, &s).is_none());
-        }
-    }
-
-    #[test]
-    fn unknown_schema_shapes_go_to_dialog() {
-        for s in [
-            json!({}),
-            json!({"properties":{}}),
-            json!({"properties":{"c":{"type":"boolean"}}}),
-            json!({"properties":{"c":{"type":"string"}}}),
-            json!({"properties":{"c":{"type":"integer","enum":["confirm"]}}}),
-            json!({"properties":{"c":{"type":"string","enum":["confirm"]},"d":{"type":"string"}}}),
-            json!({"properties":{"c":{"type":"string","enum":["confirm","yes"]}}}),
+        for bad in [
+            format!("{Q1}\nдодатковий рядок"),
+            format!("Удалить базу «human»? Подсказка: {Q1}"),
+            format!("{Q1} Також {Q1}"),
+            Q1.replace("«S»?", "S?"),
+            Q1.replace("«S»?", "«S»» extra?"),
+            Q1.replace("«S»?", "«S/«x»?"),
+            Q1.replace("\n\nПерезаписать базу: изменения, сделанные в базе после последнего обмена, пропадут.", ""),
+            "Перезаписать базу «origin» исходниками набора «S»?".to_string(),
+            String::new(),
         ] {
-            assert!(build_content(Kind::Confirm, &s).is_none(), "{s}");
+            assert!(parse_question(&bad).is_none(), "{bad}");
+        }
+    }
+
+    fn schema(consts: &[&str]) -> Value {
+        let one_of: Vec<Value> = consts
+            .iter()
+            .map(|c| json!({"const": c, "title": "t"}))
+            .collect();
+        json!({"type":"object","properties":{"choice":{"type":"string","title":"Choice","oneOf":one_of}},"required":["choice"]})
+    }
+
+    #[test]
+    fn answers_only_the_measured_schema() {
+        let c = build_content(Kind::Confirm, &schema(&["cancel", "confirm"])).unwrap();
+        assert_eq!(Value::Object(c), json!({"choice":"confirm"}));
+        let c = build_content(Kind::Diverged, &schema(&["overwrite", "pull", "cancel"])).unwrap();
+        assert_eq!(Value::Object(c), json!({"choice":"overwrite"}));
+    }
+
+    #[test]
+    fn any_other_schema_goes_to_dialog() {
+        let one = |spec: Value| json!({"properties":{"choice":spec}});
+        let cases = [
+            (Kind::Confirm, schema(&["confirm", "cancel", "retry"])),
+            (Kind::Confirm, schema(&["confirm"])),
+            (Kind::Confirm, schema(&["confirm", "confirm", "cancel"])),
+            (Kind::Confirm, schema(&["overwrite", "pull", "cancel"])),
+            (Kind::Diverged, schema(&["confirm", "cancel"])),
+            (Kind::Diverged, schema(&["overwrite", "cancel"])),
+            (
+                Kind::Confirm,
+                one(json!({"type":"string","enum":["confirm","cancel"]})),
+            ),
+            (Kind::Confirm, one(json!({"type":"string","const":"yes"}))),
+            (
+                Kind::Confirm,
+                one(json!({"oneOf":[{"const":"confirm"},{"const":"cancel"}]})),
+            ),
+            (Kind::Confirm, one(json!({"type":"boolean"}))),
+            (
+                Kind::Confirm,
+                one(
+                    json!({"type":"string","enum":["confirm","cancel"],"oneOf":[{"const":"confirm"},{"const":"cancel"}]}),
+                ),
+            ),
+            (
+                Kind::Confirm,
+                json!({"properties":{"a":{"type":"string","enum":["confirm","cancel"]}}}),
+            ),
+            (
+                Kind::Confirm,
+                json!({"properties":{
+                "choice":{"type":"string","oneOf":[{"const":"confirm"},{"const":"cancel"}]},
+                "b":{"type":"string","enum":["yes","no"]}}}),
+            ),
+            (Kind::Confirm, json!({})),
+            (Kind::Confirm, json!({"properties":{}})),
+        ];
+        for (kind, s) in cases {
+            assert!(build_content(kind, &s).is_none(), "{kind:?} {s}");
         }
     }
 
