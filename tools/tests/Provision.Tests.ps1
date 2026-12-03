@@ -727,8 +727,8 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
             $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-platform")
             # Файли раннера лежать у воркспейсі всередині репозиторію: без виключення копія брудна.
             Add-Content -LiteralPath (Join-Path $Repo '.git/info/exclude') -Value @('fake-platforms.json', 'fake-runner-journal.txt') -Encoding UTF8
-            foreach ($ws in @((Invoke-KitPreflight -RepoRoot $Repo).Workspaces)) {
-                Set-KitFakeRunnerPlatform -WorkspaceDir $ws.FullPath -V8Path $script:Platform.Path -Journal $script:Platform
+            foreach ($wsDir in @(Get-KitFakeWorkspaceDirs -Repo $Repo)) {
+                Set-KitFakeRunnerPlatform -WorkspaceDir $wsDir -V8Path $script:Platform.Path -Journal $script:Platform
             }
         }
         function script:Get-Ops { param([string]$Op) @(Get-KitFakePlatformCalls -Platform $script:Platform | Where-Object op -eq $Op) }
@@ -796,8 +796,7 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
 Describe 'kit provision — платформа: порожня база й база з .dt' -Tag Integration {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
-        Import-Module (Resolve-Path "$PSScriptRoot/../lib/PathSafety.psm1").Path -Force
-        Import-Module (Resolve-Path "$PSScriptRoot/../lib/V8.psm1").Path -Force
+        . (Join-Path $PSScriptRoot 'fixtures/LiveInfobase.ps1')
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
 
         # Власник має бути на диску, інакше -Apply без -Template тепер
@@ -824,9 +823,9 @@ Describe 'kit provision — платформа: порожня база й ба�
         }
         # .dt робимо самі: порожня ІБ → /DumpIB. Так тест не залежить від чужих файлів.
         $tmp = Join-Path $TestDrive 'dt-src'
-        $ib = '/F "{0}"' -f (New-V8FileInfobase -Path (Join-Path $tmp 'ib') -MustBeUnder $tmp -RepoRoot $tmp)
+        $ib = '/F "{0}"' -f (New-LiveFileInfobase -Path (Join-Path $tmp 'ib'))
         $script:Dt = Join-Path $TestDrive 'empty.dt'
-        (Invoke-V8Designer -IbSwitch $ib -Arguments @('/DumpIB "{0}"' -f $script:Dt)).ExitCode | Should -Be 0
+        (Invoke-LiveDesigner -IbSwitch $ib -Arguments @('/DumpIB "{0}"' -f $script:Dt)).ExitCode | Should -Be 0
     }
     It 'непридатне дерево (рецепт (i)): kit сам створює порожню базу під <ws>/build/ib' {
         # Придатне дерево базу не створює kit (її створює Уніка), тож «kit створив порожню

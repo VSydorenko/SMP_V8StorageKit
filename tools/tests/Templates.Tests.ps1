@@ -142,7 +142,6 @@ Describe 'templates/settings.json — дозволи споживача' -Tag 'D
     }
     It 'зміст шаблону (ADR-0017): 8 правил команд в ask, pr-gate open/ready/land в allow, без pr-gate:*, без застарілих імен Уніки (тест (7))' {
         Import-Module (Join-Path $script:Root 'tools/lib/KitCli.psm1') -Force
-        Import-Module (Join-Path $script:Root 'tools/lib/KitVersion.psm1') -Force
         $s = Get-Content -LiteralPath (Join-Path $script:Root 'templates/settings.json') -Raw | ConvertFrom-Json
         $ask = @($s.permissions.ask)
         $askCommands = @('git push', 'gh pr create', 'gh pr merge', 'gh release') | ForEach-Object { "Bash($_`:*)"; "PowerShell($_`:*)" }
@@ -156,27 +155,15 @@ Describe 'templates/settings.json — дозволи споживача' -Tag 'D
         }
         $all = @($s.permissions.allow) + @($s.permissions.ask) + @($s.permissions.deny)
         @($all | Where-Object { $_ -match '^(Bash|PowerShell)\(pr-gate:' }) | Should -BeNullOrEmpty -Because 'широке pr-gate:* дозволило б майбутні підкоманди без рішення'
-        $obsolete = @((Get-KitObsoleteNames -PluginRoot $script:Root).UnicaTools)
+        $obsolete = @((Get-Content -LiteralPath (Join-Path $script:Root 'tools/assets/obsolete-names.json') -Raw -Encoding UTF8 | ConvertFrom-Json).unicaTools)
         $obsolete.Count | Should -BeGreaterThan 0
         @($all | Where-Object { $obsolete -ccontains $_ }) | Should -BeNullOrEmpty -Because 'застаріле ім''я в шаблоні kit-setup сам би прибрав'
     }
 }
 
-Describe 'templates/v8storagekit*.example — зразки проходять власну схему' -Tag 'Docs' {
+Describe 'templates/gitignore — що ігнорує шаблон' -Tag 'Docs' {
     BeforeAll {
-        Import-Module (Resolve-Path "$PSScriptRoot/../lib/Manifest.psm1").Path -Force
         $script:Templates = (Resolve-Path "$PSScriptRoot/../../templates").Path
-    }
-
-    It 'v8storagekit.yaml.example читається Read-KitManifest без зупинки' {
-        $m = Read-KitManifest -Path (Join-Path $script:Templates 'v8storagekit.yaml.example')
-        $m.Kind | Should -Be 'product'
-        $m.Workspaces.Count | Should -BeGreaterOrEqual 2
-    }
-
-    It 'v8storagekit.local.yaml.example читається Read-KitLocalOverlay без зупинки' {
-        $o = Read-KitLocalOverlay -Path (Join-Path $script:Templates 'v8storagekit.local.yaml.example')
-        $o.Infobases.Count | Should -BeGreaterOrEqual 1
     }
 
     It 'шаблон gitignore ігнорує накладку kit і досі — накладку Уніки' {

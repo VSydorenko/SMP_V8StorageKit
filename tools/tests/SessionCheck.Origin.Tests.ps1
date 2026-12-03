@@ -3,7 +3,7 @@ Describe 'kit session-check — сигнал без платформи' {
     BeforeAll { . (Join-Path $PSScriptRoot 'fixtures/SessionCheckSetup.ps1') }
 
     # Відставання локальної гілки від origin: session-check лише
-    # ЧИТАЄ вже наявні remote-tracking refs (Get-KitOriginGap), мережі не чіпає взагалі.
+    # ЧИТАЄ вже наявні remote-tracking refs, мережі не чіпає взагалі.
     Context 'origin: відставання без мережі' {
         It 'дзеркало позаду origin — рядок із порадою git fetch' {
             # Дзеркало, яке в origin пішло вперед, а локально лишилось позаду — рівно стан із ішузу #4.

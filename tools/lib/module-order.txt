@@ -1,59 +1,9 @@
-# Порядок імпорту lib-модулів. Читають tools/kit.ps1 і tools/tests/fixtures/module-visibility-probe.ps1 —
-# одне джерело для обох, щоб список не розходився (docs/follow-ups.md §5).
-# Порядок важливий: PathSafety раніше за V8; Yaml раніше за V8Project/Manifest; Preflight раніше за
-# StorageBranch/Hooks (вони беруть New-KitFinding); V8 раніше за StorageReport; GitMerge — після
-# StorageBranch (бере Test-KitBranchExists) і PathSafety (бере Assert-SafeWorkPath), а TreeCompare
-# (Invoke-KitGitProcess, Get-KitCurrentBranch) імпортує вкладено, бо в цьому списку той стоїть пізніше
-# (так само StorageBranch бере з нього Get-KitCurrentBranch); TreeCompare — після
-# PathSafety (Assert-SafeWorkPath); StoragePlatform — після PathSafety і V8 (New-ExtensionInfobase,
-# New-V8FileInfobase, Invoke-V8Designer) І після AgentBase (Get-KitSourceInfobase бере
-# Resolve-KitAgentBase); StorageImprint — після StorageBranch (бере
-# Get-KitStorageActivity); AgentBase — після V8Project (бере Resolve-V8AgentInfobase і
-# Resolve-KitAgentInfobasePath; сам V8Project.psm1 вкладено імпортує V8.psm1 заради
-# ConvertFrom-V8Connection — незалежно від того, де V8 стоїть у цьому списку, issue #9);
-# TreeBackup — після PathSafety і TreeCompare (Assert-SafeWorkPath, Invoke-KitGitProcess);
-# GitOutput — після TreeCompare (Get-KitOriginGap бере Invoke-KitGitProcess); Supply — після PathSafety (Assert-SafeWorkPath) і до StorageBranch/TreeCompare, які
-# беруть з нього шлях поставки; CaseGuard — після TreeCompare
-# (Invoke-KitGitProcess, Get-KitRelativeFiles, Test-KitComparableRelativePath; StorageBranch
-# і GitMerge імпортують його вкладено, як AgentBase — V8); Environment — без залежностей; Runner бере
-# звідти Get-UnicaInstallation; UnicaStep — після Supply
-# (Get-KitSupplyState, Get-KitSupplyRecipe), імпортує його вкладено без -Force, як AgentBase — V8; StoragePlatform імпортує UnicaStep вкладено (Format-KitUnicaRun) —
-# для тестів, що вантажать StoragePlatform окремо; Runner — після Environment (бере
-# Get-UnicaInstallation; імпортує його вкладено без -Force, як AgentBase — V8), інших залежностей
-# немає. Рядки з # ігноруються.
-RepoRoot
-Environment
-PathSafety
-Supply
-Yaml
-V8Project
-AgentBase
-Manifest
-Preflight
-StorageBranch
-StorageImprint
-GitMerge
-TreeCompare
-CaseGuard
-TreeBackup
-Hooks
-GitOutput
-UnicaStep
-Authors
-V8
-StorageReport
-StoragePlatform
-Runner
+# Порядок імпорту lib-модулів. Читає tools/kit.ps1 — єдиний PowerShell-диспетчер, що лишився: він виконує
+# лише команди процесу (codex-audit). Решту команд kit виконує kit.exe (Rust), модулів сховища в PowerShell немає.
+# Порядок важливий: KitCli — першим (на ньому стоять решта), KitProfile — після нього, PathSafety — без залежностей
+# (загальний запобіжник видалення Remove-KitDirectory, #34, потрібний codex-audit).
+# Диспетчер імпортує ЛИШЕ рядки після заголовка розділу. Рядки з # ігноруються.
 # == процес ==
-# Розділ команд процесу (sdd, pr-gate, …). Для команди процесу tools/kit.ps1 імпортує
-# ЛИШЕ рядки після цього заголовка: команди процесу не тягнуть модулів сховища і не залежать від них.
-# Для команди сховища kit.ps1 імпортує весь файл. KitCli — першим (на ньому стоять решта), KitProfile — після нього.
-# Кожна сесія дописує сюди рядки своїх модулів, у порядку залежностей.
 KitCli
 KitProfile
-KitVersion
-KitGit
-KitReviewPack
-# PathSafety — і в розділі сховища вище, і тут: загальний запобіжник видалення без залежностей
-# (Remove-KitDirectory, #34), потрібний codex-audit; модулів сховища він не тягне.
 PathSafety

@@ -46,7 +46,7 @@ Describe 'Run-Tests.ps1 — контракт паралельного ранне
             .SYNOPSIS
                 Мінімальна розкладка Run-Tests.ps1 під -Root: сусідня tools/lib (лише файли,
                 від яких залежить сам раннер) і tools/tests з копіями раннера, tools/tests/lib
-                та двох найдешевших справжніх тестів (PathSafety, RepoRoot).
+                та двох найдешевших справжніх тестів (PathSafety, KitProfile).
             .PARAMETER ExtraTestFiles
                 Ім'я файлу → вміст. Синтетичні файли групи "Проба"
                 додаються сюди — по одному тривіальному It на файл.
@@ -67,9 +67,9 @@ Describe 'Run-Tests.ps1 — контракт паралельного ранне
             Copy-Item -LiteralPath (Join-Path $script:RealTestsDir 'lib/TestChanges.psm1')      -Destination (Join-Path $libDir 'TestChanges.psm1')
             Copy-Item -LiteralPath (Join-Path $script:RealTestsDir 'lib/Invoke-TestWorker.ps1') -Destination (Join-Path $libDir 'Invoke-TestWorker.ps1')
             Copy-Item -LiteralPath (Join-Path $script:RealLibDir 'PathSafety.psm1')             -Destination (Join-Path $toolsLib 'PathSafety.psm1')
-            Copy-Item -LiteralPath (Join-Path $script:RealLibDir 'RepoRoot.psm1')               -Destination (Join-Path $toolsLib 'RepoRoot.psm1')
+            Copy-Item -LiteralPath (Join-Path $script:RealLibDir 'KitProfile.psm1')               -Destination (Join-Path $toolsLib 'KitProfile.psm1')
             Copy-Item -LiteralPath (Join-Path $script:RealTestsDir 'PathSafety.Tests.ps1')      -Destination (Join-Path $testsDir 'PathSafety.Tests.ps1')
-            Copy-Item -LiteralPath (Join-Path $script:RealTestsDir 'RepoRoot.Tests.ps1')        -Destination (Join-Path $testsDir 'RepoRoot.Tests.ps1')
+            Copy-Item -LiteralPath (Join-Path $script:RealTestsDir 'KitProfile.Tests.ps1')        -Destination (Join-Path $testsDir 'KitProfile.Tests.ps1')
 
             foreach ($name in $ExtraTestFiles.Keys) {
                 Set-Content -LiteralPath (Join-Path $testsDir $name) -Value $ExtraTestFiles[$name] -Encoding utf8NoBOM
@@ -193,7 +193,7 @@ Describe 'Проба.Документи — тест, що читає докум
             $r.ExitCode | Should -Be 0 -Because $r.Output
             $r.Output   | Should -BeLike '*Змінено лише документи*ПробаДоки*'
             $r.Output   | Should -BeLike '*Проба.Документи*'
-            # Тести коду (PathSafety, RepoRoot у пісочниці) не запускались.
+            # Тести коду (PathSafety, KitProfile у пісочниці) не запускались.
             $r.Output   | Should -Not -BeLike '*Файлів: *воркерів*'
             $r.Output   | Should -Not -BeLike '*PathSafety.Tests.ps1*'
         }
@@ -213,13 +213,13 @@ Describe 'Проба.Документи — тест, що читає докум
 
         It 'код, перейменований у документ, — усе ще код (перейменування за обома шляхами)' {
             $lab = New-KitChangeLab 'change-rename'
-            & git @($lab.Git) mv tools/lib/RepoRoot.psm1 RepoRoot.md 2>&1 | Out-Null
+            & git @($lab.Git) mv tools/lib/KitProfile.psm1 KitProfile.md 2>&1 | Out-Null
             & git @($lab.Git) commit -q -m rename 2>&1 | Out-Null
 
             $r = Invoke-KitChangeRun $lab
 
             $r.ExitCode | Should -Be 3 -Because $r.Output
-            $r.Output   | Should -BeLike '*змінено код*tools/lib/RepoRoot.psm1*'
+            $r.Output   | Should -BeLike '*змінено код*tools/lib/KitProfile.psm1*'
         }
     }
 }

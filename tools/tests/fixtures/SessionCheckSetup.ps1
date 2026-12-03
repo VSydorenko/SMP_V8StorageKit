@@ -2,8 +2,8 @@
 # спільне тіло BeforeAll цих файлів.
 # Підключається DOT-SOURCE із BeforeAll кожного файлу, не Import-Module: перенесені
 # хелпери користуються $TestDrive (Pester-змінна поточного тестового прогону) і
-# function script:, а New-Repo кличе Merge-KitBranchInto з GitMerge.psm1, імпортований
-# у ту саму область — усередині модуля не видно ні того, ні того. Та сама пастка вкладеного
+# function script:, а New-Repo кличе Merge-KitBranchInto, оголошений нижче
+# у цій самій області — усередині модуля не видно ні того, ні того. Та сама пастка вкладеного
 # Import-Module, яку описує великий коментар у KitFixtures.psm1 і docs/follow-ups.md §5.
 #
 # $PSScriptRoot тут — власна тека ЦЬОГО файлу (tools/tests/fixtures/), А НЕ виклика (як і в
@@ -11,11 +11,41 @@
 # "$PSScriptRoot/../lib", а звідси, з fixtures/, треба на рівень глибше:
 # "$PSScriptRoot/../../lib".
 Import-Module (Resolve-Path "$PSScriptRoot/KitFixtures.psm1").Path -Force
-Import-Module (Resolve-Path "$PSScriptRoot/../../lib/GitMerge.psm1").Path -Force
-# StorageImprint.psm1 — записуємо відбиток напряму в тестах (без реального kit
-# sync), щоб перевірити ГІЛКУ ВІДБИТКА session-check ізольовано від платформи.
-Import-Module (Resolve-Path "$PSScriptRoot/../../lib/StorageBranch.psm1").Path -Force
-Import-Module (Resolve-Path "$PSScriptRoot/../../lib/StorageImprint.psm1").Path -Force
+# Злиття гілки дзеркала в main для фікстури: звичайний git merge у робочій копії (main вибрана), без хуків —
+# фікстура зображає стан після `kit sync`, а не перевіряє його. Імена й параметри — ті, що мала PowerShell-функція.
+function script:Merge-KitBranchInto {
+    param([string]$RepoRoot, [string]$Branch, [string]$Into, [string]$Message, [switch]$AllowUnrelated)
+    $mergeArgs = @('-C', $RepoRoot, 'merge', '--no-ff', '--no-verify', '-q', '-m', $Message)
+    if ($AllowUnrelated) { $mergeArgs += '--allow-unrelated-histories' }
+    $out = & git @mergeArgs $Branch 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "git merge $Branch у $Into завершився з кодом ${LASTEXITCODE}: $out" }
+}
+# Відбиток сховища (build/session-check/<Key>.json) пишемо напряму в тестах, без реального kit sync, щоб перевірити
+# ГІЛКУ ВІДБИТКА session-check ізольовано від платформи. Форма — як у Rust (`rust/src/session_check/`): схема 1,
+# дати у форматі 'o' (з таймзоною), pack-файли відсортовані за іменем.
+function script:Write-KitStorageImprint {
+    param([string]$RepoRoot, [string]$Key, [string]$StoragePath, [int]$Version)
+    # Недоступний каталог (серверна адреса tcp://…) — порожній стан диска, як і в sync.
+    $objFiles = @(); $packFiles = @()
+    if (Test-Path -LiteralPath $StoragePath -PathType Container) {
+        $objFiles = @(Get-ChildItem -LiteralPath (Join-Path $StoragePath 'data/objects') -Recurse -File -ErrorAction SilentlyContinue)
+        $packFiles = @(Get-ChildItem -LiteralPath (Join-Path $StoragePath 'data/pack') -Recurse -File -ErrorAction SilentlyContinue)
+    }
+    $doc = [ordered]@{
+        schema               = 1
+        key                  = $Key
+        storagePath          = $StoragePath
+        version              = $Version
+        readAtUtc            = (Get-Date).ToUniversalTime().ToString('o')
+        latestObjectWriteUtc = if ($objFiles.Count) { ([datetime]($objFiles | Measure-Object -Property LastWriteTimeUtc -Maximum).Maximum).ToUniversalTime().ToString('o') } else { $null }
+        packFiles            = @($packFiles | Sort-Object -Property Name | ForEach-Object {
+                [ordered]@{ name = $_.Name; length = [int64]$_.Length; lastWriteUtc = $_.LastWriteTimeUtc.ToUniversalTime().ToString('o') }
+            })
+    }
+    $path = Join-Path $RepoRoot "build/session-check/$Key.json"
+    New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
+    ($doc | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $path -Encoding UTF8
+}
 $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
 
 # Фейкове сховище: 1cv8ddb.1CD + data/objects/* (типово) і опційно data/pack/* (-PackWrite).

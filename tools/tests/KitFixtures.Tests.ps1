@@ -87,10 +87,7 @@ Describe 'фікстура Invoke-KitCommand — спільний виклик k
             @{ Route = 'subagent-start'; Given = 'SUBAGENT-START'; Rest = @() }
             @{ Route = 'pretool-1c'; Given = 'PRETOOL-1C'; Rest = @() }
             @{ Route = 'session-board'; Given = 'Session-Board'; Rest = @() }
-            @{ Route = 'config-preflight'; Given = 'Config-Preflight'; Rest = @('-Help') }
-            @{ Route = 'runner-exec'; Given = 'Runner-Exec'; Rest = @() }
             @{ Route = 'verify'; Given = 'Verify'; Rest = @('-Help') }
-            @{ Route = 'tool-verdicts'; Given = 'Tool-Verdicts'; Rest = @('-Help') }
             @{ Route = 'source-fingerprint'; Given = 'Source-Fingerprint'; Rest = @() }
         ) {
             $mixed = Invoke-WithFakePwsh (@($Given) + $Rest)
@@ -98,7 +95,7 @@ Describe 'фікстура Invoke-KitCommand — спільний виклик k
             $lower = Invoke-WithFakePwsh (@($Route) + $Rest)
             $lower.Launched | Should -BeFalse
             $mixed.ExitCode | Should -Be $lower.ExitCode
-            if ($Route -in 'check', 'session-check', 'tool-verdicts', 'runner-exec') { $mixed.Output | Should -Be $lower.Output }
+            if ($Route -in 'check', 'session-check') { $mixed.Output | Should -Be $lower.Output }
         }
         It 'контроль: неперенесена команда в іншому регістрі (Codex-Audit) іде в pwsh — маркер є' {
             (Invoke-WithFakePwsh @('Codex-Audit', '-RepoRoot', $script:CaseRepo)).Launched | Should -BeTrue

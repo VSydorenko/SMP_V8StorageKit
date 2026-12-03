@@ -127,7 +127,7 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
     }
 
     Context 'infobase-agent — цитати зупинок' {
-        It 'кожна фраза зупинки, процитована в розділі «Штатні зупинки», існує дослівно в tools/commands чи tools/lib' {
+        It 'кожна фраза зупинки, процитована в розділі «Штатні зупинки», існує дослівно в коді kit (rust/src, tools/commands, tools/lib)' {
             $t = Skill 'infobase-agent'
             $m = [regex]::Match($t, '(?ms)^## 4\. Штатні зупинки\s*$(.*?)(?=^## )')
             $m.Success | Should -BeTrue -Because 'розділ «## 4. Штатні зупинки» має бути у скілі infobase-agent'
@@ -141,8 +141,9 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
             $code = (Get-ChildItem -LiteralPath $toolsDir -Recurse -Filter '*.psm1' |
                 Where-Object { $_.DirectoryName -match '[\\/](commands|lib)$' } |
                 ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"
-            # Тексти зупинок provision живуть у Rust (rust/src/provision.rs): рядкові літерали з продовженням \ + новий рядок.
-            $rust = Get-Content -LiteralPath (Join-Path $toolsDir '../rust/src/provision.rs') -Raw -Encoding UTF8
+            # Тексти зупинок живуть у Rust (rust/src, зокрема provision.rs і platform.rs): рядкові літерали з продовженням \ + новий рядок.
+            $rust = (Get-ChildItem -LiteralPath (Join-Path $toolsDir '../rust/src') -Recurse -Filter '*.rs' |
+                ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"
             $rust = [regex]::Replace($rust, '\\r?\n\s*', '').Replace('\"', '"')
             $code = $code + "`n" + $rust
             # Нормалізація коду до тексту, який побачить людина: склейка літералів через `+` у рядках, '' -> ', `$ -> $.

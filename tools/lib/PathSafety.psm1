@@ -11,7 +11,7 @@ function Assert-SafeWorkPath {
         Join-Path і далі до Remove-Item -Recurse -Force без жодної перевірки. Порожній
         sourcePath ("") робить Join-Path $productPath "" рівним самому $productPath —
         і -Apply стирає увесь каталог продукту разом із негітованим v8project.local.yaml,
-        який неможливо відновити з git. Та сама форма ризику — у New-V8FileInfobase
+        який неможливо відновити з git. Та сама форма ризику — у створення файлової бази (rust/src/platform.rs)
         (wipes any $Path без перевірки, що це взагалі інфобаза) і в dump-config.ps1.
 
         Приймає вже складений (Join-Path чи інакше) шлях, який ось-ось підуть видаляти

@@ -239,8 +239,13 @@ function New-KitFakeRepo {
         }
     }
     if ($WithHooks) {
-        Import-Module (Join-Path $kitRoot 'tools/lib/Hooks.psm1')
-        Install-KitGitHooks -RepoRoot $Root -TemplatesDir (Join-Path $kitRoot 'templates/githooks') | Out-Null
+        # Те саме, що робить `kit install-hooks -Apply`: шаблони байт-у-байт у .githooks і core.hooksPath.
+        $hooksTarget = Join-Path $Root '.githooks'
+        New-Item -ItemType Directory -Path $hooksTarget -Force | Out-Null
+        foreach ($hookName in @('pre-commit', 'pre-merge-commit')) {
+            Copy-Item -LiteralPath (Join-Path $kitRoot "templates/githooks/$hookName") -Destination (Join-Path $hooksTarget $hookName) -Force
+        }
+        Invoke-KitFakeGit -C $Root config core.hooksPath .githooks | Out-Null
     }
 
     if (-not $NoCommit) {
@@ -603,6 +608,17 @@ function Get-KitFakeRunnerPath {
     Join-Path $PSScriptRoot 'runner/v8-runner.cmd'
 }
 
+function Get-KitFakeWorkspaceDirs {
+    <#
+    .SYNOPSIS
+        Теки воркспейсів репозиторію фікстури: підтеки кореня з v8project.yaml (так їх кладе New-KitFakeRepo).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Repo)
+    @(Get-ChildItem -LiteralPath $Repo -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'v8project.yaml') -PathType Leaf } |
+            ForEach-Object { $_.FullName })
+}
+
 function Set-KitFakeRunnerPlatform {
     <#
     .SYNOPSIS
@@ -782,4 +798,4 @@ function Get-KitBashPath {
     throw "Git Bash не знайдено (git: $git) — тести обгорток bin/ потребують Git for Windows."
 }
 
-Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Invoke-KitSyncCli, Invoke-KitExeProcess, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
+Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Get-KitFakeWorkspaceDirs, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Invoke-KitSyncCli, Invoke-KitExeProcess, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath

@@ -3,7 +3,7 @@ Describe 'Запобіжник: кожному Remove-KitDirectory у коді k
     It 'структурно (AST): жодного виклику Remove-KitDirectory без попереднього Assert-SafeWorkPath' {
         $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..') -Recurse -Include *.psm1, *.ps1 -File |
             Where-Object { $_.FullName -notmatch '[\\/]tests[\\/]' -and $_.Name -ne 'PathSafety.psm1' })
-        $files.Count | Should -BeGreaterThan 10 -Because 'пошук має справді знаходити файли kit'
+        $files.Count | Should -BeGreaterThan 4 -Because 'пошук має справді знаходити файли kit'
         $calls = 0
         $bad = foreach ($f in $files) {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)

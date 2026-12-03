@@ -18,12 +18,7 @@
 // Приховані підкоманди (не в довідці й не в переліку команд процесу): `source-fingerprint` — запобіжник
 // «бінарник = джерело» (ADR-0014); `session-start` — хук SessionStart плагіна (`hooks/hooks.json`, ADR-0014);
 // `subagent-start` — хук SubagentStart плагіна: специфіка 1С агентам процесу в репозиторіях 1С;
-// `pretool-1c` — хук PreToolUse плагіна: підказка Уніки на текстове читання вихідників 1С (лише підказка);
-// `config-preflight` — префлайт конфігурації як JSON із маскою секретів (живе, доки живе PowerShell-копія);
-// `runner-exec <шлях раннера> <робоча тека> <аргумент>…` — запуск раннера Уніки для PowerShell до фази 3
-// (ADR-0019): аргументи раннера дослівно, без розбору `cli::parse`, потоки успадковані, код — код раннера;
-// `tool-verdicts [-InstalledPluginsPath p] [-RunnerPath p]` — вердикти версій Уніки й раннера одним JSON
-// для `check-environment.ps1`.
+// `pretool-1c` — хук PreToolUse плагіна: підказка Уніки на текстове читання вихідників 1С (лише підказка).
 
 mod fingerprint;
 mod pretool_1c;
@@ -32,8 +27,7 @@ mod subagent_start;
 
 use kit::{
     adopt, check, cli, config, doc, dump, env_check, install_hooks, kit_setup, pr_gate, profile,
-    provision, review_pack, runner, sdd, session_board, session_check, supply_marker, sync, unica,
-    verify,
+    provision, review_pack, sdd, session_board, session_check, supply_marker, sync, unica, verify,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -159,131 +153,6 @@ fn dispatch(root: &Path, tokens: &[String]) -> i32 {
             1,
         ),
     }
-}
-
-/// `kit config-preflight -RepoRoot <тека> [-Mode Strict|Lenient|Check] [-Workspace w] [-Source s] [-Truth t ...]`:
-/// друкує JSON результату `config::preflight` (код 0, зупинка — поле `stop`); помилка виклику — код 2.
-fn config_preflight(args: &[String]) -> i32 {
-    const NAME: &str = "config-preflight";
-    let spec = [
-        ("RepoRoot", cli::Kind::Str),
-        ("Mode", cli::Kind::Str),
-        ("Workspace", cli::Kind::Str),
-        ("Source", cli::Kind::Str),
-        ("Truth", cli::Kind::List),
-    ];
-    let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(NAME, &m, 2));
-    if !parsed.positional.is_empty() {
-        fail(NAME, "позиційні аргументи не підтримуються", 2);
-    }
-    let text = |n: &str| match parsed.named.get(n) {
-        Some(cli::Value::Str(s)) => Some(s.clone()),
-        _ => None,
-    };
-    let Some(root) = text("RepoRoot") else {
-        fail(NAME, "потрібен -RepoRoot", 2);
-    };
-    let mode = match text("Mode") {
-        None => config::Mode::Strict,
-        Some(m) => config::Mode::parse(&m)
-            .unwrap_or_else(|| fail(NAME, "-Mode: Strict, Lenient або Check", 2)),
-    };
-    let truth = match parsed.named.get("Truth") {
-        Some(cli::Value::List(l)) => l.clone(),
-        _ => Vec::new(),
-    };
-    let report = config::preflight::report_json(
-        Path::new(&root),
-        mode,
-        text("Workspace").as_deref(),
-        text("Source").as_deref(),
-        &truth,
-    );
-    let mut stdout = std::io::stdout().lock();
-    let _ = writeln!(stdout, "{report}").and_then(|_| stdout.flush());
-    0
-}
-
-/// Прихована підкоманда запуску раннера: два позиційні токени, далі аргументи раннера дослівно (вони можуть
-/// бути `--config`, `--json-message`, `--version`, які `cli::parse` відхилив би). Код — код раннера; власна
-/// помилка (раннера немає, не запустився) — `runner-exec: ERROR …` і код 1.
-const RUNNER_EXEC_COMMAND: &str = "runner-exec";
-
-fn runner_exec(args: &[OsString]) -> i32 {
-    let [runner_path, cwd, rest @ ..] = args else {
-        fail(
-            RUNNER_EXEC_COMMAND,
-            "очікувалось: <шлях раннера> <робоча тека> [аргумент…]",
-            2,
-        );
-    };
-    match runner::exec_inherit(Path::new(runner_path), Path::new(cwd), rest) {
-        Ok(code) => code,
-        Err(e) => fail(RUNNER_EXEC_COMMAND, &e.to_string(), 1),
-    }
-}
-
-const VERDICTS_COMMAND: &str = "tool-verdicts";
-
-/// `kit tool-verdicts [-InstalledPluginsPath p] [-RunnerPath p] [-RepoRoot p]`: один JSON з установленою Унікою й
-/// вердиктами Уніки та раннера (без `-RepoRoot` — лише записи `scope: user`). Код 0, коли JSON
-/// надруковано, зокрема на вердикті `error`.
-fn tool_verdicts(args: &[String]) -> i32 {
-    let spec = [
-        ("InstalledPluginsPath", cli::Kind::Str),
-        ("RunnerPath", cli::Kind::Str),
-        ("RepoRoot", cli::Kind::Str),
-    ];
-    let parsed =
-        cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(VERDICTS_COMMAND, &m, 2));
-    if parsed.help {
-        println!(
-            "usage: kit tool-verdicts [-InstalledPluginsPath <реєстр>] [-RunnerPath <раннер>] [-RepoRoot <корінь репозиторію>]"
-        );
-        return 0;
-    }
-    if !parsed.positional.is_empty() {
-        fail(VERDICTS_COMMAND, "позиційних аргументів немає", 2);
-    }
-    let named = |n: &str| match parsed.named.get(n) {
-        Some(cli::Value::Str(s)) if !s.is_empty() => Some(s.clone()),
-        _ => None,
-    };
-    let registry = named("InstalledPluginsPath")
-        .map(PathBuf::from)
-        .or_else(unica::default_registry)
-        .unwrap_or_else(|| {
-            fail(
-                VERDICTS_COMMAND,
-                "домашню теку не визначено: вкажіть -InstalledPluginsPath",
-                2,
-            )
-        });
-    let repo_root = named("RepoRoot").map(PathBuf::from);
-    let installation = unica::installation(&registry, repo_root.as_deref());
-    let unica_verdict = unica::unica_verdict(&installation);
-    let runner_path = named("RunnerPath").map(PathBuf::from);
-    let runner_verdict =
-        unica::runner_verdict(runner_path.as_deref(), &registry, repo_root.as_deref());
-    let json = serde_json::json!({
-        "unica": {
-            "Installed": installation.installed,
-            "Version": installation.version,
-            "InstallPath": installation.install_path,
-            "PathExists": installation.path_exists,
-            "Reason": installation.reason,
-            "Level": unica_verdict.level.as_str(),
-            "Message": unica_verdict.message,
-        },
-        "runner": {
-            "Level": runner_verdict.level.as_str(),
-            "Message": runner_verdict.message,
-            "Version": runner_verdict.version,
-        },
-    });
-    let mut stdout = std::io::stdout().lock();
-    let _ = writeln!(stdout, "{json}").and_then(|_| stdout.flush());
-    0
 }
 
 const CHECK_COMMAND: &str = "check";
@@ -911,13 +780,6 @@ fn review_pack_command(args: &[String]) -> i32 {
 fn main() {
     kit::install_panic_hook();
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if raw
-        .first()
-        .and_then(|a| a.to_str())
-        .is_some_and(|a| is_command(a, RUNNER_EXEC_COMMAND))
-    {
-        exit(runner_exec(&raw[1..]));
-    }
     let mut tokens = Vec::new();
     for a in raw {
         match a.into_string() {
@@ -938,9 +800,6 @@ fn main() {
     };
     if is_command(&command, FINGERPRINT_COMMAND) {
         exit(source_fingerprint(&tokens[1..]));
-    }
-    if is_command(&command, VERDICTS_COMMAND) {
-        exit(tool_verdicts(&tokens[1..]));
     }
     if is_command(&command, session_start::COMMAND) {
         // Хук старту сесії (ADR-0014): код 0 завжди, вивід — одним записом або жодного.
@@ -977,9 +836,6 @@ fn main() {
                 .and_then(|_| stdout.flush());
         }
         exit(0);
-    }
-    if is_command(&command, "config-preflight") {
-        exit(config_preflight(&tokens[1..]));
     }
     if is_command(&command, CHECK_COMMAND) {
         exit(check_command(&tokens[1..]));
