@@ -11,8 +11,7 @@ Describe 'kit provision — прев''ю і зупинки без платфор
         $PSDefaultParameterValues['New-KitFakeRepo:DefaultConfigTruth'] = 'dump'
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         function script:Invoke-Provision { param([string]$Repo, [string[]]$More = @())
-            $out = & pwsh -NoProfile -File $script:Kit provision -RepoRoot $Repo @More 2>&1 | Out-String
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out } }
+            Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $Repo -More $More }
 
         function script:Add-KitOwnerTree {
             <#
@@ -22,7 +21,7 @@ Describe 'kit provision — прев''ю і зупинки без платфор
             .DESCRIPTION
                 New-KitFakeRepo навмисно лишає CONFIGURATION source-set порожнім (коментар у
                 KitFixtures.psm1: «vendor — як у споживача без дампу») — і саме це тепер ловить
-                Test-KitConfigurationOwnerPresent (provision.psm1). Тести цього файлу, які
+                перевірка власника (rust/src/provision.rs). Тести цього файлу, які
                 досліджують ІНШУ вісь (шаблон, -Force, межа шляху тощо), кличуть цей
                 хелпер одразу після New-KitFakeRepo, щоб нова перевірка не зупиняла їх на
                 кроці, який вони не перевіряють, і не ховала справжню причину під іншим
@@ -153,7 +152,7 @@ Describe 'kit provision — прев''ю і зупинки без платфор
         $ok = New-KitFakeRepo -Root (Join-Path $TestDrive 'exit-ok') -WithHooks
         Add-KitOwnerTree -Repo $ok
         $codes = foreach ($repo in $stop, $ok) {
-            $o = & pwsh -NoProfile -Command "& '$($script:Kit)' provision -RepoRoot '$repo' *> `$null; [string]`$LASTEXITCODE"
+            $o = & pwsh -NoProfile -Command "& '$(Get-KitExe -Kit $script:Kit)' provision -RepoRoot '$repo' *> `$null; [string]`$LASTEXITCODE"
             ($o | Select-Object -Last 1)
         }
         $codes[0] | Should -Be '1' -Because 'зупинка: тека бази вже є'
@@ -166,7 +165,7 @@ Describe 'kit provision — прев''ю і зупинки без платфор
     }
 
     It 'Регресія: -Remember без -Apply — прев''ю каже, що шаблон іще не записано' {
-        # -Remember сам по собі вимагає -Template (перша ж перевірка Invoke-KitProvision) —
+        # -Remember сам по собі вимагає -Template (перша ж перевірка provision) —
         # тут він переданий явно, щоб дійти до гілки прев'ю, а не впасти на цій вимозі.
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'remember-preview') -WithHooks
         $r = Invoke-Provision -Repo $repo -More @('-Remember', '-Template', 'D:\dumps\demo.dt')
@@ -321,7 +320,7 @@ Describe 'kit provision — прев''ю і зупинки без платфор
 
         It 'змішаний воркспейс: порожня CONFIGURATION під не-storage (dump) — зупинка лишається' {
             # Фікстура з умовчанням truth: dump, дерево порожнє. Зупинка — до будь-якого
-            # виклику платформи (throw у Invoke-KitProvision стоїть до гілки -Apply).
+            # виклику платформи (зупинка в provision стоїть до гілки -Apply).
             $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'owner-dump-still') -WithHooks
             $r = Invoke-Provision -Repo $repo -More @('-Apply')
             $r.ExitCode | Should -Not -Be 0
@@ -512,27 +511,6 @@ Describe 'kit provision 1.5.0 — хто створює базу' {
         $r.Output | Should -Not -BeLike '*"op":"push"*'
         $r.Output | Should -Not -BeLike '*"op":"infobase.create"*'
     }
-    It 'крок наступного kit: (i) називає крок вирівнювання push force:true; (ii) — дослівно Get-KitSupplyRecipe, без власної копії' {
-        # Get-KitProvisionNextKitStep не експортується — кличемо в області модуля.
-        Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
-        # Основа за умовчанням НЕ vendor: для основи vendor provision бази не створює — це перевіряє окремий тест.
-        $PSDefaultParameterValues['New-KitFakeRepo:DefaultConfigTruth'] = 'dump'
-        $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
-        $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
-            ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
-        foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        $m = Import-Module (Resolve-Path "$PSScriptRoot/../commands/provision.psm1").Path -Force -PassThru
-        $src = [pscustomobject]@{ Key = 'base' }
-        $i = & $m { param($f) Get-KitProvisionNextKitStep -Fitness $f -MainBranch main -Workspace Alpha_SMB -OnMainBranch $true } `
-            ([pscustomobject]@{ Fit = $false; Source = $src; Recipe = 'i'; Supply = $null })
-        $i | Should -BeLike '*kit sync -Source base -FromLatest -Apply*'
-        $i | Should -BeLike '*push Уніки з "force":true для набору base*'
-        foreach ($onMain in $true, $false) {
-            $ii = & $m { param($f, $o) Get-KitProvisionNextKitStep -Fitness $f -MainBranch main -Workspace Alpha_SMB -OnMainBranch $o } `
-                ([pscustomobject]@{ Fit = $false; Source = $src; Recipe = 'ii'; Supply = 'stale' }) $onMain
-            $ii | Should -Be (Get-KitSupplyRecipe -SourceKey base -Workspace Alpha_SMB -MainBranch main -State stale -Purpose check -OnMainBranch $onMain)
-        }
-    }
     It 'файлова з .dt, дерево непридатне: restore і крок kit, без push; базу створює Уніка, не kit' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'dt-unfit') -Workspaces $script:StorageWs -NoSourceTrees -WithHooks
         $dt = Join-Path $TestDrive 'unfit.dt'; Set-Content -LiteralPath $dt -Value 'dt'
@@ -570,7 +548,9 @@ Describe 'kit provision 1.5.0 — хто створює базу' {
         Add-Owner -Repo $repo
         $r = Invoke-Provision -Repo $repo -More @('-Apply')
         $r.ExitCode | Should -Be 1
-        $r.Output | Should -BeLike '*дев-базою людини*dev*'
+        # Ядро Rust (config::agent_base, ADR-0021) відхиляє префікс пристрою на початку шляху ще до порівняння: kit не може довести
+        # відсутність збігу — теж відмова до будь-якої дії.
+        $r.Output | Should -BeLike "*дев-база 'dev'*"
         Test-Path -LiteralPath (Join-Path $repo 'Alpha_SMB/build/ib/1Cv8.1CD') | Should -BeTrue
     }
     It 'Дев-база вкладена в теку агента — відмова, дев-база ціла' {
@@ -731,7 +711,7 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/provision.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         $script:StorageWs2 = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
             @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }
             @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }) } }
@@ -753,34 +733,30 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
         }
         function script:Get-Ops { param([string]$Op) @(Get-KitFakePlatformCalls -Platform $script:Platform | Where-Object op -eq $Op) }
     }
-    It 'непридатне дерево (рецепт (i)), файлова порожня: CreatedBy = kit; створення з -NoReplace на платформі раннера' {
+    # Хто створив базу видно з виводу: «Створюю порожню базу» — kit; «Базу створює Уніка» — Уніка; серверна — людина.
+    It 'непридатне дерево (рецепт (i)), файлова порожня: створює kit на платформі раннера; база з''явилась за шляхом бази агента' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-kit') -Workspaces $script:StorageWs2 -NoSourceTrees -WithHooks
         Use-ProvisionPlatform -Repo $repo -Name 'cb-kit'
-        # Шпигун, а не заміна: справжня функція кличе фальшиву платформу. -NoReplace у журналі платформи не видно.
-        Mock -ModuleName provision New-V8FileInfobase { V8\New-V8FileInfobase @PesterBoundParameters }
-        $r = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner 6>&1
-        $res = @($r | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[0]
-        @($res.Provisioned).Count | Should -Be 1
-        $res.Provisioned[0].CreatedBy | Should -Be 'kit'
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $repo -More @('-Apply', '-RunnerPath', $script:Runner)
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -BeLike '*Створюю порожню базу*'
+        $r.Output | Should -Not -BeLike '*Базу створює Уніка*'
         # Платформу обрав раннер (один запит), і порожню базу створила саме ця платформа — за шляхом бази агента.
         (Get-Ops 'runner:platforms').Count | Should -Be 1
         $create = Get-Ops 'CreateInfobase'
         $create.Count | Should -Be 1
         ([string[]]$create[0].argv -join ' ') | Should -BeLike ('*File=' + (Join-Path $repo 'Alpha_SMB/build/ib').Replace('/', '\') + ';*')
-        Should -Invoke -ModuleName provision New-V8FileInfobase -Times 1 -Exactly -ParameterFilter { $NoReplace -and $V8Path -eq $script:Platform.Path }
         Join-Path $repo 'Alpha_SMB/build/ib/1Cv8.1CD' | Should -Exist
     }
     It 'рецепт (ii): дерево є, поставка stale, бази немає — -Apply створює порожню базу (kit) і не друкує infobase.create' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-ii') -Workspaces $script:StorageWs2 -WithSupply -WithGitignore -WithHooks
         [System.IO.File]::WriteAllBytes((Join-Path $repo 'Alpha_SMB/cf/src/Ext/ParentConfigurations.bin'), [byte[]](1..77))
         Use-ProvisionPlatform -Repo $repo -Name 'cb-ii'
-        $out = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner 6>&1
-        $text = ($out | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | Out-String)
-        $res = @($out | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[0]
-        $res.Provisioned[0].CreatedBy | Should -Be 'kit'
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $repo -More @('-Apply', '-RunnerPath', $script:Runner)
+        $r.ExitCode | Should -Be 0 -Because $r.Output
         (Get-Ops 'CreateInfobase').Count | Should -Be 1
-        $text | Should -BeLike '*рецепт (ii)*'
-        $text | Should -Not -BeLike '*infobase.create*'
+        $r.Output | Should -BeLike '*рецепт (ii)*'
+        $r.Output | Should -Not -BeLike '*infobase.create*'
     }
     It 'бази немає, пам''ять раннера є — зупинка до створення: kit не створив бази й не торкнувся пам''яті' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-stale-mem') -Workspaces $script:StorageWs2 -NoSourceTrees -WithHooks
@@ -788,45 +764,35 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
         New-Item -ItemType Directory -Path $mem -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $mem 'generation.json') -Value '{}'
         Use-ProvisionPlatform -Repo $repo -Name 'cb-stale-mem'
-        { Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner 6>&1 } |
-            Should -Throw '*видаліть теку пам''яті раннера*'
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $repo -More @('-Apply', '-RunnerPath', $script:Runner)
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -BeLike '*видаліть теку пам''яті раннера*'
         (Get-Ops 'CreateInfobase').Count | Should -Be 0
         Join-Path $mem 'generation.json' | Should -Exist
         Join-Path $repo 'Alpha_SMB/build/ib' | Should -Not -Exist
     }
-    It 'тека за шляхом бази, вміст не прочитано (Get-ChildItem кидає) — «не база агента», без поради видаляти' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-unreadable') -WithHooks
-        Add-Owner2 -Repo $repo
-        New-Item -ItemType Directory -Path (Join-Path $repo 'Alpha_SMB/build/ib') -Force | Out-Null
-        Mock -ModuleName provision Get-ChildItem { Microsoft.PowerShell.Management\Get-ChildItem @PesterBoundParameters }
-        Mock -ModuleName provision Get-ChildItem { throw 'доступ заборонено' } -ParameterFilter { $LiteralPath -like '*build*ib' }
-        $err = $null
-        try { Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true 6>&1 | Out-Null } catch { $err = $_.Exception.Message }
-        $err | Should -BeLike '*лежить не база агента*не зміг прочитати*'
-        $err | Should -Not -BeLike '*Видаліть самі*'
-        Should -Invoke -ModuleName provision Get-ChildItem -ParameterFilter { $LiteralPath -like '*build*ib' } -Times 1 -Exactly
-    }
-    It 'придатне дерево, файлова порожня: CreatedBy = unica, kit платформу не кличе й раннера не питає' {
+    It 'придатне дерево, файлова порожня: базу створює Уніка, kit платформу не кличе й раннера не питає' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-unica') -WithHooks
         Add-Owner2 -Repo $repo
         Use-ProvisionPlatform -Repo $repo -Name 'cb-unica'
-        # Без -RunnerPath: пошук раннера теж не мав статись. Заглушка лише кидає — справжнього раннера не знайде.
-        Mock -ModuleName provision Get-KitRunnerPath { throw 'раннера не мали шукати' }
-        $r = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true 6>&1
-        @($r | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[0].Provisioned[0].CreatedBy | Should -Be 'unica'
+        # Без -RunnerPath: пошук раннера теж не мав статись — інакше kit пішов би до справжньої Уніки машини.
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $repo -More @('-Apply')
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -BeLike '*Базу створює Уніка*'
+        $r.Output | Should -Not -BeLike '*Створюю порожню базу*'
         # Ні платформа (жодної операції, зокрема CreateInfobase), ні раннер (ні agent, ні platforms) не кликались.
         @(Get-KitFakePlatformCalls -Platform $script:Platform) | Should -HaveCount 0
-        Should -Invoke -ModuleName provision Get-KitRunnerPath -Times 0 -Exactly
     }
-    It 'серверна Existing: CreatedBy = existing' {
+    It 'серверна Existing: база людини, kit нічого не створює, крок — push force:true' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'cb-existing') -WithHooks
         Add-Owner2 -Repo $repo
         Set-KitFakeAgentBase -Repo $repo -Connection 'Srvr=VSDEV;Ref=agent_alpha;'
-        $r = Invoke-KitProvision -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -ServerBase Existing 6>&1
-        @($r | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[0].Provisioned[0].CreatedBy | Should -Be 'existing'
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $repo -More @('-Apply', '-ServerBase', 'Existing')
+        $r.ExitCode | Should -Be 0 -Because $r.Output
+        $r.Output | Should -Not -BeLike '*Створюю порожню базу*'
+        $r.Output | Should -BeLike '*"op":"push"*"force":true*'
     }
 }
-
 Describe 'kit provision — платформа: порожня база й база з .dt' -Tag Integration {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
@@ -835,7 +801,7 @@ Describe 'kit provision — платформа: порожня база й ба�
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
 
         # Власник має бути на диску, інакше -Apply без -Template тепер
-        # зупиняється до платформи (Test-KitConfigurationOwnerPresent) — та сама функція,
+        # зупиняється до платформи (перевірка власника) — та сама перевірка,
         # що й у першому Describe цього файлу; окремий BeforeAll в Integration-блоці
         # свій, тож дублюємо, а не покладаємось на видимість між Describe.
         function script:Add-KitOwnerTree {
@@ -869,14 +835,16 @@ Describe 'kit provision — платформа: порожня база й ба�
         $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
             @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }) } }
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'empty') -Workspaces $ws -NoSourceTrees -WithHooks
-        $out = & pwsh -NoProfile -File $script:Kit provision -RepoRoot $repo -Apply 2>&1 | Out-String
-        $LASTEXITCODE | Should -Be 0 -Because $out
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $repo -More @('-Apply')
+        $out = $r.Output
+        $r.ExitCode | Should -Be 0 -Because $out
         Join-Path $repo 'Alpha_SMB/build/ib/1Cv8.1CD' | Should -Exist
     }
     It 'з .dt і -Remember: шаблон записано в накладку, кроки надруковано, базу kit не створював' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'from-dt') -WithHooks
-        $out = & pwsh -NoProfile -File $script:Kit provision -RepoRoot $repo -Apply -Template $script:Dt -Remember 2>&1 | Out-String
-        $LASTEXITCODE | Should -Be 0 -Because $out
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $repo -More @('-Apply', '-Template', $script:Dt, '-Remember')
+        $out = $r.Output
+        $r.ExitCode | Should -Be 0 -Because $out
         $out | Should -BeLike '*"op":"infobase.restore"*'
         Join-Path $repo 'Alpha_SMB/build/ib/1Cv8.1CD' | Should -Not -Exist
         (Get-Content (Join-Path $repo 'v8storagekit.local.yaml') -Raw) | Should -BeLike '*agentBase*empty.dt*'

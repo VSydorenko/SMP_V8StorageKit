@@ -95,7 +95,7 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
         # Скіл, що кличе неіснуючу команду, — дефект, який користувач побачить лише на «Unknown command» у живій сесії.
         $commandsDir = (Resolve-Path "$PSScriptRoot/../commands").Path
         # Команди, перенесені на Rust, модуля .psm1 не мають: їх виконує kit.exe (rust/src/main.rs, print_help).
-        $known = @(Get-ChildItem -LiteralPath $commandsDir -Filter '*.psm1' -File | ForEach-Object BaseName) + @(Get-ChildItem -LiteralPath (Join-Path $commandsDir '../../bin') -Filter '*.ps1' -File | ForEach-Object BaseName) + @('check', 'session-check', 'session-board', 'adopt', 'install-hooks', 'supply-marker', 'verify', 'dump')
+        $known = @(Get-ChildItem -LiteralPath $commandsDir -Filter '*.psm1' -File | ForEach-Object BaseName) + @(Get-ChildItem -LiteralPath (Join-Path $commandsDir '../../bin') -Filter '*.ps1' -File | ForEach-Object BaseName) + @('check', 'session-check', 'session-board', 'adopt', 'install-hooks', 'supply-marker', 'verify', 'dump', 'provision')
         $known.Count | Should -BeGreaterThan 5 -Because 'контроль: перелік команд не порожній'
         $templatesDir = (Resolve-Path "$PSScriptRoot/../../templates").Path
         $files = @($script:SkillDocs | ForEach-Object { [pscustomobject]@{ Rel = "skills/$($_.Rel)"; Text = $_.Text } }) +
@@ -141,6 +141,10 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
             $code = (Get-ChildItem -LiteralPath $toolsDir -Recurse -Filter '*.psm1' |
                 Where-Object { $_.DirectoryName -match '[\\/](commands|lib)$' } |
                 ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"
+            # Тексти зупинок provision живуть у Rust (rust/src/provision.rs): рядкові літерали з продовженням \ + новий рядок.
+            $rust = Get-Content -LiteralPath (Join-Path $toolsDir '../rust/src/provision.rs') -Raw -Encoding UTF8
+            $rust = [regex]::Replace($rust, '\\r?\n\s*', '').Replace('\"', '"')
+            $code = $code + "`n" + $rust
             # Нормалізація коду до тексту, який побачить людина: склейка літералів через `+` у рядках, '' -> ', `$ -> $.
             $code = [regex]::Replace($code, '["'']\s*\+\s*\r?\n\s*["'']', '')
             $code = $code.Replace("''", "'").Replace('`$', '$')

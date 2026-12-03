@@ -88,7 +88,7 @@ fn runner_failure_text(env: &runner::Envelope) -> String {
 }
 
 /// `Get-KitAgentPlatform`: платформа, яку раннер вибрав для воркспейсу (`data.selected.designer.path`).
-fn agent_platform(runner_path: &Path, dir: &Path) -> Result<PathBuf, String> {
+pub(crate) fn agent_platform(runner_path: &Path, dir: &Path) -> Result<PathBuf, String> {
     let env = runner::run(runner_path, dir, &[OsStr::new("platforms")], None)
         .map_err(|e| e.to_string())?;
     if !env.ok {
@@ -140,7 +140,7 @@ fn agent_release(runner_path: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// `Get-KitRunnerPath`: раннер із встановленої Уніки.
-fn installed_runner(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn installed_runner(root: &Path) -> Result<PathBuf, String> {
     let registry = unica::default_registry()
         .ok_or_else(|| "Раннер не знайдено: домашню теку не визначено.".to_string())?;
     runner::installed_runner(&registry, Some(root))
