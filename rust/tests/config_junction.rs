@@ -96,6 +96,7 @@ fn agent_base_behind_junction_is_refused_against_human_dev_base() {
         }],
         storages: vec![],
         workspaces: vec![],
+        auto_confirm_overwrite: false,
     };
 
     let e = resolve_agent_base(Some(&overlay(&human_dir)), "ws", &project).unwrap_err();

@@ -9,7 +9,7 @@ use super::manifest::{
     assert_entry_has_value, assert_keys, assert_map_keys, assert_storage_path_form, is_blank,
 };
 use super::yaml::{
-    Emptiness, assert_scalar, contains, eq_ci, get, get_string, ps_string, read_yaml,
+    Emptiness, assert_scalar, contains, eq_ci, get, get_bool, get_string, ps_string, read_yaml,
 };
 use super::{ConfigError, RawConnection, Secret};
 use serde_yaml::Value;
@@ -44,6 +44,9 @@ pub struct Overlay {
     pub infobases: Vec<OverlayInfobase>,
     pub storages: Vec<OverlayStorage>,
     pub workspaces: Vec<OverlayWorkspace>,
+    /// `agentBase.autoConfirmOverwrite: true` (верхній рівень): хук `Elicitation` відповідає «так» на питання Уніки
+    /// про перезапис бази агента (#289). Типово `false`; лише булів скаляр без лапок.
+    pub auto_confirm_overwrite: bool,
 }
 
 impl Overlay {
@@ -66,13 +69,36 @@ pub fn read_overlay(path: &Path) -> Result<Overlay, ConfigError> {
         infobases: Vec::new(),
         storages: Vec::new(),
         workspaces: Vec::new(),
+        auto_confirm_overwrite: false,
     };
     if !path.is_file() {
         return Ok(result);
     }
     let o = read_yaml(path, Emptiness::Allowed)?;
     let where_ = format!("Накладка {}", path.display());
-    assert_keys(&o, &["infobases", "storages", "workspaces"], &[], &where_)?;
+    assert_keys(
+        &o,
+        &["infobases", "storages", "workspaces", "agentBase"],
+        &[],
+        &where_,
+    )?;
+
+    if let Some(section) = get(&o, "agentBase") {
+        let base = assert_map_keys(
+            section,
+            &["autoConfirmOverwrite"],
+            &[],
+            &format!("{where_}, agentBase"),
+        )?;
+        if contains(base, "autoConfirmOverwrite") {
+            let Some(flag) = get_bool(base, "autoConfirmOverwrite") else {
+                return Err(ConfigError::new(format!(
+                    "{where_} — agentBase.autoConfirmOverwrite має бути true або false (без лапок)."
+                )));
+            };
+            result.auto_confirm_overwrite = flag;
+        }
+    }
 
     if let Some(section) = get(&o, "infobases") {
         let Value::Mapping(map) = section else {
@@ -264,7 +290,27 @@ mod tests {
         assert!(
             none.infobases.is_empty() && none.storages.is_empty() && none.workspaces.is_empty()
         );
+        assert!(!none.auto_confirm_overwrite);
         assert!(read("empty", "# нічого\n").unwrap().infobases.is_empty());
+    }
+
+    // Перемикач автопідтвердження (#289): лише булів скаляр без лапок; усе інше — помилка накладки, не «вимкнено».
+    #[test]
+    fn auto_confirm_overwrite_is_strict_bool() {
+        let flag =
+            |tag: &str, v: &str| read(tag, &format!("agentBase:\n  autoConfirmOverwrite: {v}\n"));
+        assert!(flag("ac-on", "true").unwrap().auto_confirm_overwrite);
+        assert!(!flag("ac-off", "false").unwrap().auto_confirm_overwrite);
+        assert!(
+            !read("ac-none", "agentBase: {}\n")
+                .unwrap()
+                .auto_confirm_overwrite
+        );
+        for (tag, v) in [("ac-str", "'true'"), ("ac-num", "1")] {
+            assert!(flag(tag, v).is_err(), "{tag}");
+        }
+        assert!(read("ac-key", "agentBase:\n  other: true\n").is_err());
+        assert!(read("ac-scalar", "agentBase: true\n").is_err());
     }
 
     // Інваріант (ADR-0021 п. 5): пароль і сирий рядок підключення не потрапляють у Debug накладки; відхилений ключ чи
