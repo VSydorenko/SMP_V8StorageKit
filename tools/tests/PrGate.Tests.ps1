@@ -64,6 +64,30 @@ Describe 'pr-gate — запобіжники' {
             foreach ($k in $Over.Keys) { $o[$k] = $Over[$k] }
             $o | ConvertTo-Json -Compress
         }
+        # CI (#316): правила gh для land: після злиття PR MERGED, до нього — `pr view` з переліку Views.
+        function script:New-CiRules {
+            param([object[]]$Views)
+            @(@{ prefix = @('pr', 'view'); after = @('pr', 'merge'); stdout = (New-PrJson @{ state = 'MERGED'; mergeCommit = @{ oid = 'c' * 40 } }) }) +
+            $Views + @(
+                @{ prefix = @('pr', 'merge') }
+                @{ prefix = @('pr', 'list'); stdout = '[]' }
+                @{ prefix = @('api', 'repos/{owner}/{repo}/git/ref/heads/feat'); stdout = $script:OldSha }
+                @{ prefix = @('api') }
+            )
+        }
+        function script:New-CiView {
+            param($Rollup, [int]$Times = 0)
+            $h = @{ prefix = @('pr', 'view'); stdout = (New-PrJson @{ statusCheckRollup = $Rollup }) }
+            if ($Times -gt 0) { $h.times = $Times }
+            $h
+        }
+        function script:New-CiRepo {
+            param([string]$Name, [hashtable]$Ci = @{ required = $true })
+            New-PgRepo -Name $Name -Profile @{ workspace = @{ mode = 'shared' }; pr = @{ mergeMethod = 'squash'; ci = $Ci } }
+        }
+        $script:CiGreen = @(@{ name = 'build'; status = 'COMPLETED'; conclusion = 'SUCCESS' })
+        $script:CiRed = @(@{ name = 'build'; status = 'COMPLETED'; conclusion = 'FAILURE' }, @{ name = 'lint'; status = 'COMPLETED'; conclusion = 'SUCCESS' })
+        $script:CiPending = @(@{ name = 'build'; status = 'IN_PROGRESS'; conclusion = '' })
         function script:Invoke-PrGateCmd {
             param([string]$Cwd, [string[]]$Arguments, [object[]]$Rules, [hashtable]$Default)
             Remove-Item -LiteralPath $script:Journal -ErrorAction SilentlyContinue
@@ -268,6 +292,133 @@ Describe 'pr-gate — запобіжники' {
         $ok = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('land', '5') -Rules $okRules
         $ok.Code | Should -Be 0 -Because $ok.Err
         @($ok.Calls | Where-Object { $_ -like 'pr merge*' }).Count | Should -Be 1
+    }
+
+    # CI (#316). Ключ вимкнено — поведінка як до задачі: червоний rollup ігнорується, поле statusCheckRollup
+    # не запитується. Контроль, що вміє впасти: той самий відгук за pr.ci.required=true зупиняє злиття.
+    It 'land CI: ключ вимкнено — червоне ігнорується, поле не запитується, злито; контроль: ключ увімкнено — код 1 з іменем, без pr merge' {
+        $off = New-PgRepo -Name 'ci-off' -Profile @{ workspace = @{ mode = 'shared' }; pr = @{ mergeMethod = 'squash' } }
+        $a = Invoke-PrGateCmd -Cwd $off.Dir -Arguments @('land', '5') -Rules (New-CiRules @(New-CiView $script:CiRed))
+        $a.Code | Should -Be 0 -Because $a.Err
+        @($a.Calls | Where-Object { $_ -like 'pr merge*' }).Count | Should -Be 1
+        @($a.Calls | Where-Object { $_ -like '*statusCheckRollup*' }) | Should -BeNullOrEmpty -Because 'ключ вимкнено: gh запитується як раніше'
+        $a.Out | Should -Not -Match 'CI '
+
+        $on = New-CiRepo -Name 'ci-on-red'
+        $b = Invoke-PrGateCmd -Cwd $on.Dir -Arguments @('land', '5') -Rules (New-CiRules @(New-CiView $script:CiRed))
+        $b.Code | Should -Be 1
+        ($b.Out + $b.Err) | Should -Match 'CI red: build'
+        ($b.Out + $b.Err) | Should -Not -Match 'CI red: build, lint' -Because 'зелена перевірка в перелік не потрапляє'
+        @($b.Calls | Where-Object { $_ -like 'pr merge*' }) | Should -BeNullOrEmpty
+        ($b.Out + $b.Err) | Should -Match 'next: gh pr checks 5'
+    }
+
+    It 'land CI: зелений — злито з рядком CI pass; pending, потім зелений — чекає й зливає; pending до стелі — код 3 без злиття' {
+        $g = New-CiRepo -Name 'ci-green'
+        $ok = Invoke-PrGateCmd -Cwd $g.Dir -Arguments @('land', '5') -Rules (New-CiRules @(New-CiView $script:CiGreen))
+        $ok.Code | Should -Be 0 -Because $ok.Err
+        $ok.Out | Should -Match 'merge: CI pass \(1\)'
+        @($ok.Calls | Where-Object { $_ -like 'pr view 5 --json*statusCheckRollup*' }) | Should -Not -BeNullOrEmpty
+
+        # Перші два `pr view` (читання PR і перечитування перед злиттям) — pending, далі зелений: має бути ≥ 3 читань.
+        $w = New-CiRepo -Name 'ci-wait'
+        $wait = Invoke-PrGateCmd -Cwd $w.Dir -Arguments @('land', '5', '-CiTimeout', '6') -Rules (New-CiRules @((New-CiView $script:CiPending 2), (New-CiView $script:CiGreen)))
+        $wait.Code | Should -Be 0 -Because $wait.Err
+        @($wait.Calls | Where-Object { $_ -like 'pr view 5 --json*' }).Count | Should -BeGreaterOrEqual 3 -Because 'опитування мало повторитись'
+
+        $p = New-CiRepo -Name 'ci-ceiling'
+        $stuck = Invoke-PrGateCmd -Cwd $p.Dir -Arguments @('land', '5', '-CiTimeout', '1') -Rules (New-CiRules @(New-CiView $script:CiPending))
+        $stuck.Code | Should -Be 3
+        ($stuck.Out + $stuck.Err) | Should -Match 'CI не завершено'
+        @($stuck.Calls | Where-Object { $_ -like 'pr merge*' }) | Should -BeNullOrEmpty
+        $stuck.Out | Should -Match 'next: pr-gate land 5\s*$'
+    }
+
+    It 'land CI: перевірок немає — код 3 і next з -AllowNoCi; з -AllowNoCi злито з рядком; на червоне й pending -AllowNoCi не діє' {
+        $n = New-CiRepo -Name 'ci-none'
+        $refused = Invoke-PrGateCmd -Cwd $n.Dir -Arguments @('land', '5', '-CiTimeout', '1') -Rules (New-CiRules @(New-CiView @()))
+        $refused.Code | Should -Be 3
+        $refused.Out | Should -Match 'next: pr-gate land 5 -AllowNoCi'
+        @($refused.Calls | Where-Object { $_ -like 'pr merge*' }) | Should -BeNullOrEmpty
+
+        $m = New-CiRepo -Name 'ci-none-allow'
+        $waived = Invoke-PrGateCmd -Cwd $m.Dir -Arguments @('land', '5', '-CiTimeout', '1', '-AllowNoCi') -Rules (New-CiRules @(New-CiView @()))
+        $waived.Code | Should -Be 0 -Because $waived.Err
+        $waived.Out | Should -Match 'merge: CI none — злито з -AllowNoCi'
+        @($waived.Calls | Where-Object { $_ -like 'pr merge*' }).Count | Should -Be 1
+
+        $r = New-CiRepo -Name 'ci-allow-red'
+        $red = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('land', '5', '-CiTimeout', '1', '-AllowNoCi') -Rules (New-CiRules @(New-CiView $script:CiRed))
+        $red.Code | Should -Be 1
+        @($red.Calls | Where-Object { $_ -like 'pr merge*' }) | Should -BeNullOrEmpty -Because '-AllowNoCi не обходить червоне'
+        $pe = New-CiRepo -Name 'ci-allow-pending'
+        $pend = Invoke-PrGateCmd -Cwd $pe.Dir -Arguments @('land', '5', '-CiTimeout', '1', '-AllowNoCi') -Rules (New-CiRules @(New-CiView $script:CiPending))
+        $pend.Code | Should -Be 3
+        @($pend.Calls | Where-Object { $_ -like 'pr merge*' }) | Should -BeNullOrEmpty -Because '-AllowNoCi не обходить незавершене'
+    }
+
+    It 'land CI: -CiTimeout і -AllowNoCi — лише для land; поза межами — помилка виклику до gh' {
+        $r = New-CiRepo -Name 'ci-usage'
+        foreach ($a in @(@('ready', '5', '-AllowNoCi'), @('ready', '5', '-CiTimeout', '1'), @('land', '5', '-CiTimeout', 'x'), @('land', '5', '-CiTimeout', '90000'))) {
+            $res = Invoke-PrGateCmd -Cwd $r.Dir -Arguments $a -Rules @(@{ prefix = @('pr') })
+            $res.Code | Should -Be 2 -Because ($a -join ' ')
+            $res.Calls.Count | Should -Be 0
+        }
+    }
+
+    It 'land CI: профіль на origin/main каже true — шар профілю з false його не вимикає; контроль: на origin/main false — злито' {
+        $r = New-CiRepo -Name 'ci-trust'
+        git -C $r.Dir add -f .agents/kit.profile.json
+        git -C $r.Dir commit -q -m profile
+        git -C $r.Dir push -q origin main
+        # Локальний профіль (шар вище проєктного) вимикає перевірку.
+        Set-PgProfile -Dir $r.Dir -Profile @{ workspace = @{ mode = 'shared' }; pr = @{ mergeMethod = 'squash'; ci = @{ required = $false } } }
+        $res = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('land', '5') -Rules (New-CiRules @(New-CiView $script:CiRed))
+        $res.Code | Should -Be 1
+        $res.Out | Should -Match 'pr\.ci\.required береться з \.agents/kit\.profile\.json на origin/main'
+        @($res.Calls | Where-Object { $_ -like 'pr merge*' }) | Should -BeNullOrEmpty
+
+        $c = New-CiRepo -Name 'ci-trust-ctl' -Ci @{ required = $false }
+        git -C $c.Dir add -f .agents/kit.profile.json
+        git -C $c.Dir commit -q -m profile
+        git -C $c.Dir push -q origin main
+        $ok = Invoke-PrGateCmd -Cwd $c.Dir -Arguments @('land', '5') -Rules (New-CiRules @(New-CiView $script:CiRed))
+        $ok.Code | Should -Be 0 -Because $ok.Err
+    }
+
+    It 'ready CI: за ключем друкує стан перевірок і не міняє код; без ключа поле не запитується' {
+        $on = New-CiRepo -Name 'ci-ready'
+        $a = Invoke-PrGateCmd -Cwd $on.Dir -Arguments @('ready', '5') -Rules @(@{ prefix = @('pr', 'view'); stdout = (New-PrJson @{ statusCheckRollup = $script:CiRed }) })
+        $a.Code | Should -Be 0 -Because $a.Err
+        $a.Out | Should -Match 'CI #5: fail \(build\)'
+        @($a.Calls | Where-Object { $_ -like '*statusCheckRollup*' }) | Should -Not -BeNullOrEmpty
+
+        $off = New-PgRepo -Name 'ci-ready-off' -Profile @{ workspace = @{ mode = 'shared' }; pr = @{ mergeMethod = 'squash' } }
+        $b = Invoke-PrGateCmd -Cwd $off.Dir -Arguments @('ready', '5') -Rules @(@{ prefix = @('pr', 'view'); stdout = (New-PrJson @{ statusCheckRollup = $script:CiRed }) })
+        $b.Code | Should -Be 0 -Because $b.Err
+        $b.Out | Should -Not -Match 'CI #5'
+        @($b.Calls | Where-Object { $_ -like '*statusCheckRollup*' }) | Should -BeNullOrEmpty
+    }
+
+    It 'watch CI: за ключем колонка CI, зміна pending→pass — один новий рядок, один pr list на прохід; без ключа ні колонки, ні поля' {
+        $r = New-CiRepo -Name 'ci-watch'
+        $pr = { param($rollup) @([ordered]@{ number = 1; state = 'OPEN'; isDraft = $false; headRefName = 'feat-a'; headRefOid = ('1' * 40); mergeable = 'MERGEABLE'; statusCheckRollup = $rollup }) }
+        $rules = @(
+            @{ prefix = @('pr', 'list'); times = 1; stdout = (ConvertTo-Json -InputObject (& $pr $script:CiPending) -Compress -Depth 5) }
+            @{ prefix = @('pr', 'list'); stdout = (ConvertTo-Json -InputObject (& $pr $script:CiGreen) -Compress -Depth 5) }
+        )
+        $w = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('watch', '-BranchRe', '^feat-', '-Interval', '1', '-Timeout', '3') -Rules $rules
+        $w.Code | Should -Be 0 -Because $w.Err
+        $lines = @($w.Out -split "`n" | ForEach-Object { $_.TrimEnd("`r") } | Where-Object { $_ })
+        $lines[0..1] | Should -Be @('#1 open ready 1111111 pending', 'watching 1 open PR(s), 0 merged/closed not shown')
+        @($lines | Where-Object { $_ -eq '#1 open ready 1111111 pass' }).Count | Should -Be 1
+        @($w.Calls | Where-Object { $_ -notlike 'pr list *statusCheckRollup*' }).Count | Should -Be 0 -Because 'лише gh pr list, з полем CI'
+
+        $off = New-PgRepo -Name 'ci-watch-off' -Profile @{ workspace = @{ mode = 'shared' } }
+        $o = Invoke-PrGateCmd -Cwd $off.Dir -Arguments @('watch', '-BranchRe', '^feat-', '-Timeout', '0') -Rules $rules
+        $o.Code | Should -Be 0 -Because $o.Err
+        $o.Out | Should -Match '(?m)^#1 open ready 1111111\s*$'
+        @($o.Calls | Where-Object { $_ -like '*statusCheckRollup*' }) | Should -BeNullOrEmpty
     }
 
     It 'land: pr.afterMerge з профілю робочого дерева не виконується; контроль: той самий з профілю на origin/main — виконується' {

@@ -924,6 +924,7 @@ fn pr_gate_command(args: &[String]) -> i32 {
         ("Title", cli::Kind::Str),
         ("BodyFile", cli::Kind::Str),
         ("MergeableTimeout", cli::Kind::Str),
+        ("CiTimeout", cli::Kind::Str),
         ("Sessions", cli::Kind::Str),
         ("BranchRe", cli::Kind::Str),
         ("Interval", cli::Kind::Str),
@@ -932,6 +933,7 @@ fn pr_gate_command(args: &[String]) -> i32 {
         ("Squash", cli::Kind::Switch),
         ("Merge", cli::Kind::Switch),
         ("Resume", cli::Kind::Switch),
+        ("AllowNoCi", cli::Kind::Switch),
     ];
     let parsed =
         cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| process_fail(NAME, &m, 2));
@@ -945,6 +947,8 @@ fn pr_gate_command(args: &[String]) -> i32 {
         title: text_arg(&parsed, "Title"),
         body_file: text_arg(&parsed, "BodyFile"),
         mergeable_timeout: text_arg(&parsed, "MergeableTimeout"),
+        ci_timeout: text_arg(&parsed, "CiTimeout"),
+        allow_no_ci: switch("AllowNoCi"),
         sessions: text_arg(&parsed, "Sessions"),
         branch_re: text_arg(&parsed, "BranchRe"),
         interval: text_arg(&parsed, "Interval"),
