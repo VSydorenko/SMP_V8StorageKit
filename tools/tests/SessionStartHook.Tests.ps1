@@ -255,10 +255,11 @@ Describe 'kit.exe session-start — хук SessionStart плагіна' -Tag 'Do
             $r.Output.Trim() | Should -BeNullOrEmpty
         }
 
-        It 'межа розміру: правила без коментаря-шапки — не довші за 780 символів' {
+        It 'межа розміру: правила без коментаря-шапки — не більші за 1400 байт UTF-8' {
+            # Бюджет — байти (вивід хука вміщається у 2048 байт), не символи: кирилиця коштує два байти на символ.
             $raw = Get-Content -LiteralPath (Join-Path $script:KitRoot 'hooks/communication-rules.md') -Raw -Encoding UTF8
             $body = [regex]::Replace($raw, '\A\s*<!--.*?-->', '', 'Singleline').Trim()
-            $body.Length | Should -BeLessOrEqual 780
+            [System.Text.Encoding]::UTF8.GetByteCount($body) | Should -BeLessOrEqual 1400
         }
     }
 
