@@ -1,9 +1,9 @@
 # ADR-0010: Тести 1С — доказ прогону на коміті, показ без блокування, політика «лише ключове»
 
-Status: accepted 2026-11-21
+Status: accepted 2026-11-21; п. 1–3 (доказ прогону) withdrawn 2026-12-03 (#298)
 Supersedes: ADR-0004
 Decided by: owner
-Spec: docs/specs/2026-11-20-1c-specificity-design.md §5.1, §5.2
+Spec: видалено (історія — коміт f355efc)
 
 ## Context
 
