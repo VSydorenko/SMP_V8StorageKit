@@ -40,6 +40,7 @@ pub const USAGE: &str = r##"pr-gate <крок> …   <pr> типово — PR п
   pr-gate scratch add [<ref>]  одноразове відокремлене worktree; друкує лише шлях
   pr-gate scratch rm <шлях>    прибрати його (лише дерева, зроблені scratch add)
   pr-gate cleanup <worktree>   прибрати worktree разом із журналом, видалити його злиту гілку
+  pr-gate cleanup              прибрати теки-сироти в .worktrees (не в git worktree list, без .git, гілка злита)
   pr-gate watch (-Sessions <ф> | -BranchRe <вираз>) [-Interval <с>=60] [-Timeout <с>]
                            потік змін стану PR серії, рядок на подію (для Monitor)
   pr-gate help [profile]   кожен крок докладно; поля профілю
@@ -97,6 +98,10 @@ const DETAIL_USAGE: &str = r##"pr-gate <крок> …
   pr-gate ready [<pr>]
         позначити draft-PR готовим (gh pr ready); нічого робити, коли він уже готовий. За
         pr.ci.required = true друкує ще рядок "CI #N: <pass|fail|pending|none>"; код виходу не міняє
+  pr-gate cleanup
+        без шляху: теки-сироти в <worktrees.root> (не в git worktree list, без .git; .scratch не чіпає).
+        Гілка issue-<N>-<slug> з імені теки <N>-<slug>: злита в origin/<base> чи відсутня — теку видалено;
+        не злита чи ім'я не за схемою — лишено, рядок про це; тека під процесом — рядок і next: повтор
   pr-gate cleanup <worktree>
         git worktree remove (без --force); git-ignored теки журналів (.agents/out/, .agents/sdd/,
         .superpowers/) зникають разом з ним, копії немає; потім видаляє локальну гілку worktree,
@@ -1868,9 +1873,222 @@ fn remove_merged_branch(ctx: &Ctx, branch: &str, known_head: Option<&str>, out: 
     Ok(())
 }
 
+/// Гілка задачі за іменем теки `<N>-<slug>` (так її називає `start`): `issue-<N>-<slug>`.
+fn orphan_branch(dir_name: &str) -> Option<String> {
+    let (n, slug) = dir_name.split_once('-')?;
+    if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) || slug.is_empty() {
+        return None;
+    }
+    Some(format!("issue-{dir_name}"))
+}
+
+/// Гілку можна вважати злитою (або неіснуючою): локальна — предок origin/<base>; без локальної — віддаленої
+/// немає чи вона предок.
+fn branch_gone_or_merged(ctx: &Ctx, branch: &str) -> bool {
+    let root = ctx.main_root.as_str();
+    let base_ref = format!("origin/{}", ctx.base);
+    let merged = |r: &str| pg(&["merge-base", "--is-ancestor", r, &base_ref], root).ok;
+    let exists = |r: &str| pg(&["rev-parse", "--verify", "--quiet", r], root).ok;
+    let local = format!("refs/heads/{branch}");
+    if exists(&local) {
+        return merged(&local);
+    }
+    let remote = format!("refs/remotes/origin/{branch}");
+    !exists(&remote) || merged(&remote)
+}
+
+/// git з вмістом stdin (пакетні `check-ignore --stdin`, `hash-object --stdin-paths`).
+fn pg_in(args: &[&str], cwd: &str, input: &[u8]) -> Option<Vec<u8>> {
+    let o = git::run(Path::new(cwd), args, Some(input), true).ok()?;
+    (o.code == 0).then_some(o.stdout)
+}
+
+fn files_under(dir: &Path, base: &Path, out: &mut Vec<String>, odd: &mut Vec<String>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let rel = p
+            .strip_prefix(base)
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => files_under(&p, base, out, odd),
+            Ok(t) if t.is_file() && !rel.contains('\n') => out.push(rel),
+            _ => odd.push(rel),
+        }
+    }
+}
+
+/// blob-и дерева `<rev>`: шлях -> oid (порожньо, коли рева немає).
+fn tree_blobs(root: &str, rev: &str) -> HashMap<String, String> {
+    let mut m = HashMap::new();
+    if let Some(out) = pg_in(&["ls-tree", "-r", "-z", rev], root, b"") {
+        for rec in String::from_utf8_lossy(&out).split('\0') {
+            if let Some((meta, path)) = rec.split_once('\t')
+                && let Some(oid) = meta.split(' ').nth(2)
+            {
+                m.insert(path.to_string(), oid.to_string());
+            }
+        }
+    }
+    m
+}
+
+/// Файли теки-сироти, які не збережені: не ігноровані `.gitignore` головного дерева і не збігаються побайтно
+/// з blob того самого шляху в origin/<base> чи в верхівці гілки.
+fn unsaved_files(ctx: &Ctx, dir: &str, branch: &str) -> Vec<String> {
+    let root = ctx.main_root.as_str();
+    let mut files = Vec::new();
+    let mut unsaved = Vec::new();
+    files_under(Path::new(dir), Path::new(dir), &mut files, &mut unsaved);
+    files.sort();
+    let mut input = Vec::new();
+    for f in &files {
+        input.extend_from_slice(f.as_bytes());
+        input.push(0);
+    }
+    let ignored: HashSet<String> = match pg_in(
+        &["check-ignore", "--stdin", "-z", "--no-index"],
+        root,
+        &input,
+    ) {
+        Some(o) => String::from_utf8_lossy(&o)
+            .split('\0')
+            .map(str::to_string)
+            .collect(),
+        // 1 — нічого не ігнорується (pg_in бачить його як невдачу); інше — теж «не збережено».
+        None => HashSet::new(),
+    };
+    let rest: Vec<&String> = files.iter().filter(|f| !ignored.contains(*f)).collect();
+    if !rest.is_empty() {
+        let mut refs = vec![tree_blobs(root, &format!("origin/{}", ctx.base))];
+        for r in [
+            format!("refs/heads/{branch}"),
+            format!("refs/remotes/origin/{branch}"),
+        ] {
+            if pg(&["rev-parse", "--verify", "--quiet", &r], root).ok {
+                refs.push(tree_blobs(root, &r));
+                break;
+            }
+        }
+        let mut paths = String::new();
+        for f in &rest {
+            paths.push_str(&format!("{}/{f}\n", dir.replace('\\', "/")));
+        }
+        let hashes = pg_in(
+            &["hash-object", "--no-filters", "--stdin-paths"],
+            root,
+            paths.as_bytes(),
+        )
+        .map(|o| {
+            String::from_utf8_lossy(&o)
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+        for (i, f) in rest.iter().enumerate() {
+            let h = hashes.get(i);
+            let saved = h.is_some_and(|h| refs.iter().any(|m| m.get(*f) == Some(h)));
+            if !saved {
+                unsaved.push((*f).clone());
+            }
+        }
+    }
+    unsaved
+}
+
+/// `cleanup` без шляху: теки в `<worktrees.root>`, яких git не знає і де немає `.git` (залишок після збою
+/// видалення worktree). Видаляє лише ті, чия гілка злита чи відсутня.
+fn cleanup_orphans(ctx: &Ctx) -> R<i32> {
+    let root = ctx.main_root.as_str();
+    let owned = sdd::full_path(&ctx.wt_root, root);
+    let _ = pg(&["worktree", "prune"], root);
+    let registered = worktrees(root)?;
+    let mut names: Vec<String> = fs::read_dir(&owned)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let candidates: Vec<(String, String)> = names
+        .into_iter()
+        .filter(|n| n != SCRATCH_DIR)
+        .map(|n| {
+            let d = format!("{}\\{n}", owned.trim_end_matches('\\'));
+            (n, d)
+        })
+        .filter(|(_, d)| {
+            !registered.iter().any(|w| same(&w.path, d)) && !Path::new(d).join(".git").exists()
+        })
+        .collect();
+    if !candidates.is_empty() && !pg(&["fetch", "-q", "origin"], root).ok {
+        return Err(not_checked(
+            "cleanup: fetch не вдався — теки-сироти не чіпаю",
+        ));
+    }
+    let mut stuck = false;
+    let mut found = 0;
+    for (name, dir) in candidates {
+        found += 1;
+        let Some(branch) = orphan_branch(&name) else {
+            say(&format!(
+                "cleanup: тека-сирота {dir} — гілка невідома, лишаю"
+            ));
+            continue;
+        };
+        if !branch_gone_or_merged(ctx, &branch) {
+            say(&format!(
+                "cleanup: тека-сирота {dir} — гілка {branch} не злита, лишаю"
+            ));
+            continue;
+        }
+        let unsaved = unsaved_files(ctx, &dir, &branch);
+        if !unsaved.is_empty() {
+            let head: Vec<&str> = unsaved.iter().take(3).map(String::as_str).collect();
+            say(&format!(
+                "cleanup: тека-сирота {dir} має незбережені файли ({}), лишаю: {}",
+                unsaved.len(),
+                head.join(", ")
+            ));
+            continue;
+        }
+        path_safety::assert_safe_work_path(
+            Path::new(&dir),
+            Path::new(&owned),
+            Path::new(root),
+            Some(Path::new(&owned)),
+            "тека-сирота worktree",
+        )
+        .map_err(refusal)?;
+        move_out_of(&dir, root);
+        match path_safety::remove_directory(Path::new(&dir)) {
+            Ok(()) if !Path::new(&dir).exists() => {
+                say(&format!("cleanup: видалено теку-сироту {dir}"));
+            }
+            _ => {
+                stuck = true;
+                say(&format!("cleanup: теку {dir} тримає процес"));
+            }
+        }
+    }
+    if found == 0 {
+        say("cleanup: тек-сиріт немає");
+    }
+    say_next(&if stuck {
+        "pr-gate cleanup — повтори, коли процес завершиться".to_string()
+    } else {
+        "none".to_string()
+    });
+    Ok(0)
+}
+
 fn cleanup(ctx: &Ctx, path: Option<&str>, cwd: &str) -> R<i32> {
     let Some(path) = path.filter(|s| !s.is_empty()) else {
-        return Err(usage_err("cleanup: назви шлях worktree"));
+        return cleanup_orphans(ctx);
     };
     let full = sdd::full_path(path, cwd);
     let root = ctx.main_root.as_str();
@@ -3108,6 +3326,15 @@ pub fn run(cwd: &Path, pos: &[String], o: &Opts) -> R<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orphan_branch_follows_start_naming() {
+        assert_eq!(orphan_branch("56-fix-x").as_deref(), Some("issue-56-fix-x"));
+        assert_eq!(orphan_branch("notes"), None);
+        assert_eq!(orphan_branch("x-1"), None);
+        assert_eq!(orphan_branch("56-"), None);
+        assert_eq!(orphan_branch("-a"), None);
+    }
 
     #[test]
     fn sha256_matches_known_vectors() {
