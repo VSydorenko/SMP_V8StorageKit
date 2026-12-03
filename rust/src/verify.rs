@@ -431,7 +431,7 @@ fn verify_one(
         &designer, &repo, &target, ver, &dump_dir, &work_dir, root,
     )
     .map_err(|e| match e {
-        // Власний текст verify на розпізнаваному збої вивантаження, БЕЗ порад sync (-DumpPlatform/-SkipVersion):
+        // Власний текст verify на розпізнаваному збої вивантаження, БЕЗ порад sync (-SkipVersion):
         // verify нічого не переносить, а звірка на версії, яку основна платформа не вивантажує, неможлива.
         CheckoutError::DumpFailed {
             platform_path,

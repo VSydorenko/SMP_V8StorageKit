@@ -324,8 +324,8 @@ fn int_arg(parsed: &cli::Parsed, name: &str) -> Option<i64> {
     })
 }
 
-/// `kit sync [-RepoRoot p] [-Workspace w] [-Source s] [-MaxVersions n] [-MergeInto b] [-FromVersion n] [-DumpPlatform v]
-/// [-ForVersion n] [-SkipVersion n] [-RunnerPath p] [-PlatformRoot p] [-PlatformRootX86 p] [-FromLatest] [-MergeMain]
+/// `kit sync [-RepoRoot p] [-Workspace w] [-Source s] [-MaxVersions n] [-MergeInto b] [-FromVersion n]
+/// [-SkipVersion n] [-RunnerPath p] [-PlatformRoot p] [-PlatformRootX86 p] [-FromLatest] [-MergeMain]
 /// [-Apply]`: префлайт `Mode::Strict` → `sync::run`. Коди: 0 — готово чи синхронізувати нічого; 1 — зупинка
 /// (`sync: ERROR …` чи відмова push дзеркала); 2 — помилка виклику; 4 — дзеркало оновлено, злиття в основну гілку
 /// не вдалось.
@@ -340,8 +340,6 @@ fn sync_command(args: &[String]) -> i32 {
             "MaxVersions",
             "MergeInto",
             "FromVersion",
-            "DumpPlatform",
-            "ForVersion",
             "SkipVersion",
             "RunnerPath",
             "PlatformRoot",
@@ -349,7 +347,7 @@ fn sync_command(args: &[String]) -> i32 {
         ],
         &["FromLatest", "MergeMain"],
         &|p| {
-            for n in ["MaxVersions", "FromVersion", "ForVersion", "SkipVersion"] {
+            for n in ["MaxVersions", "FromVersion", "SkipVersion"] {
                 let _ = int_arg(p, n);
             }
         },
@@ -370,8 +368,6 @@ fn sync_command(args: &[String]) -> i32 {
         from_version: int_arg(&parsed, "FromVersion"),
         from_latest: switch_arg(&parsed, "FromLatest"),
         merge_into: str_arg(&parsed, "MergeInto"),
-        dump_platform: str_arg(&parsed, "DumpPlatform"),
-        for_version: int_arg(&parsed, "ForVersion"),
         skip_version: int_arg(&parsed, "SkipVersion"),
         runner_path: path_arg("RunnerPath"),
         platform_root: path_arg("PlatformRoot"),
