@@ -1,15 +1,10 @@
-// kit.exe — один вхід команд kit (ADR-0014): `kit <команда> [аргументи]`.
-//
-// Перенесені на Rust команди kit виконує сам; решту передає PowerShell-диспетчеру
-// `<корінь плагіна>/tools/kit.ps1`. Токени йдуть НЕ аргументами `pwsh -File` (PowerShell сам
-// розщеплює `-Ім'я:значення` і перетворює `-X:false` на `-X` + `False`), а JSON-масивом рядків у
-// змінній оточення KIT_ARGV; диспетчер читає її й прибирає зі свого оточення. stdin, stdout і stderr
-// успадковані, код диспетчера — код kit.exe.
+// kit.exe — один вхід команд kit (ADR-0014): `kit <команда> [аргументи]`. Усі команди виконує сам kit.exe;
+// PowerShell-диспетчера немає (#268: `codex-audit` — остання команда, що ним ішла, тепер Rust).
 //
 // Коди (ADR-0014): 0 — так; 1 — зупинка; 2 — помилка виклику; 3 — не перевірено; 4 — виконано, є наступний
 // крок. Помилка — перший рядок stderr `<команда>: ERROR …`.
 //
-// Перенесені команди: `session-board` (ADR-0014), `check` (аудит репозиторію без PowerShell),
+// Команди: `session-board` (ADR-0014), `check` (аудит репозиторію без PowerShell),
 // `session-check` (сигнал сховищ без PowerShell), `adopt` (заміна піддерева джерела дзеркалом сховища, ADR-0027 п. 3),
 // `install-hooks` (хуки захисту storage/*), `supply-marker` (позначка поставки вендора).
 // Модулів `.psm1` вони не мають. Хук старту сесії
@@ -26,13 +21,14 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, dump, env_check, install_hooks, kit_setup, pr_gate, profile,
-    provision, review_pack, sdd, session_board, session_check, supply_marker, sync, unica, verify,
+    adopt, check, cli, codex_audit, config, doc, dump, env_check, install_hooks, kit_setup,
+    pr_gate, profile, provision, review_pack, sdd, session_board, session_check, supply_marker,
+    sync, unica, verify,
 };
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, exit};
+use std::process::exit;
 
 /// Відбиток джерел `rust/`, вбудований build.rs під час збірки (ADR-0014).
 const EMBEDDED_FINGERPRINT: &str = env!("KIT_SOURCE_FINGERPRINT");
@@ -40,8 +36,7 @@ const EMBEDDED_FINGERPRINT: &str = env!("KIT_SOURCE_FINGERPRINT");
 /// Прихована підкоманда запобіжника «бінарник = джерело»: не в довідці, не команда для людини.
 const FINGERPRINT_COMMAND: &str = "source-fingerprint";
 
-/// Імена команд — без регістру, як у диспетчері PowerShell (`-notcontains`): інакше `kit.exe Check` пішов би в
-/// `pwsh` як невідома диспетчеру команда (перенесені команди в диспетчері вже відсутні).
+/// Імена команд — без регістру: `kit.exe Check` — та сама команда `check`.
 fn is_command(given: &str, name: &str) -> bool {
     given.eq_ignore_ascii_case(name)
 }
@@ -60,38 +55,37 @@ fn plugin_root() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("у шляху {} немає теки над bin/", exe.display()))
 }
 
-fn print_help(root: Option<&Path>) {
-    println!("usage: kit <команда> [аргументи]");
-    let mut names: Vec<String> = root
-        .and_then(|r| std::fs::read_dir(r.join("tools").join("commands")).ok())
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            e.file_name()
-                .to_str()
-                .and_then(|n| n.strip_suffix(".psm1"))
-                .map(str::to_string)
-        })
-        .collect();
-    // Команди, перенесені на Rust, модуля .psm1 не мають.
-    names.push("session-board".to_string());
-    names.push("check".to_string());
-    names.push(SESSION_CHECK_COMMAND.to_string());
-    names.push(adopt::COMMAND.to_string());
-    names.push(doc::COMMAND.to_string());
-    names.push(review_pack::COMMAND.to_string());
-    names.push(kit_setup::COMMAND.to_string());
-    names.push(sdd::COMMAND.to_string());
-    names.push(pr_gate::COMMAND.to_string());
-    names.push(install_hooks::COMMAND.to_string());
-    names.push(supply_marker::COMMAND.to_string());
-    names.push(verify::COMMAND.to_string());
-    names.push(sync::COMMAND.to_string());
-    names.push(dump::COMMAND.to_string());
-    names.push(provision::COMMAND.to_string());
-    names.push(env_check::COMMAND.to_string());
+fn command_names() -> Vec<String> {
+    let mut names: Vec<String> = [
+        "session-board",
+        "check",
+        SESSION_CHECK_COMMAND,
+        adopt::COMMAND,
+        doc::COMMAND,
+        review_pack::COMMAND,
+        kit_setup::COMMAND,
+        sdd::COMMAND,
+        pr_gate::COMMAND,
+        install_hooks::COMMAND,
+        supply_marker::COMMAND,
+        verify::COMMAND,
+        sync::COMMAND,
+        dump::COMMAND,
+        provision::COMMAND,
+        env_check::COMMAND,
+        codex_audit::COMMAND,
+    ]
+    .iter()
+    .map(|n| (*n).to_string())
+    .collect();
     names.sort();
+    names.dedup();
+    names
+}
+
+fn print_help() {
+    println!("usage: kit <команда> [аргументи]");
+    let names = command_names();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
     }
@@ -116,42 +110,6 @@ fn source_fingerprint(args: &[String]) -> i32 {
             ),
         },
         _ => fail(FINGERPRINT_COMMAND, "очікувалась одна тека крейта", 2),
-    }
-}
-
-/// Процес PowerShell-диспетчера з токенами в KIT_ARGV, ще не запущений: його запускає передача
-/// команди (`dispatch`) — одне місце запуску `pwsh`.
-fn dispatcher(root: &Path, tokens: &[String]) -> Result<Command, String> {
-    let script = root.join("tools").join("kit.ps1");
-    if !script.is_file() {
-        return Err(format!("диспетчер {} не знайдено", script.display()));
-    }
-    let Some(pwsh) = kit::proc::find_program("pwsh") else {
-        return Err("pwsh (PowerShell 7+) не знайдено в PATH".to_string());
-    };
-    let argv =
-        serde_json::to_string(tokens).map_err(|e| format!("KIT_ARGV не серіалізовано: {e}"))?;
-    let mut cmd = Command::new(&pwsh);
-    cmd.arg("-NoProfile")
-        .arg("-File")
-        .arg(&script)
-        .env("KIT_ARGV", argv);
-    Ok(cmd)
-}
-
-/// Передача команди PowerShell-диспетчеру через KIT_ARGV (ADR-0014); код диспетчера — код kit.exe.
-fn dispatch(root: &Path, tokens: &[String]) -> i32 {
-    let mut cmd = dispatcher(root, tokens).unwrap_or_else(|e| fail("kit", &e, 1));
-    match cmd.status() {
-        Ok(s) => s.code().unwrap_or(1),
-        Err(e) => fail(
-            "kit",
-            &format!(
-                "{} не запустився: {e}",
-                Path::new(cmd.get_program()).display()
-            ),
-            1,
-        ),
     }
 }
 
@@ -473,7 +431,7 @@ fn supply_marker_command(args: &[String]) -> i32 {
     supply_marker::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
 }
 
-/// Спільний вхід команди сховища (форма диспетчера `kit.ps1`): розбір `-RepoRoot`, рядкових параметрів `names` і
+/// Спільний вхід команди сховища (форма команд сховища): розбір `-RepoRoot`, рядкових параметрів `names` і
 /// `-Apply`; `-Help` — usage і `None` (код 0); позиційний токен — код 2; префлайт `Mode::Strict` — зупинка з кодом 1.
 fn storage_command(
     name: &str,
@@ -741,6 +699,33 @@ fn sdd_command(args: &[String]) -> i32 {
     }
 }
 
+/// `kit codex-audit -Prompt f [-Embed f]… [-NoRepo] [-Freeze] [-Out f]` і `kit codex-audit review (-Commit | -Base |
+/// -Uncommitted)` (#268). Схема звіту — `tools/assets/codex-findings.schema.json` поруч із `bin/`.
+fn codex_audit_command(args: &[String]) -> i32 {
+    const NAME: &str = codex_audit::COMMAND;
+    let parsed = cli::parse(args, &codex_audit::spec())
+        .unwrap_or_else(|cli::UsageError(m)| process_fail(NAME, &m, 2));
+    if parsed.help {
+        println!("{}", codex_audit::USAGE);
+        return 0;
+    }
+    let schema = plugin_root()
+        .unwrap_or_else(|e| process_fail(NAME, &e, 3))
+        .join("tools")
+        .join("assets")
+        .join("codex-findings.schema.json");
+    let o = codex_audit::run(
+        &process_cwd(NAME),
+        &codex_audit::Args::from_parsed(&parsed),
+        &schema,
+    );
+    print_lines(&o.out);
+    match o.fail {
+        Some(f) => process_fail(NAME, &f.message, f.code),
+        None => 0,
+    }
+}
+
 /// `kit review-pack <base> [<head>] [-Out f] [-Context n] [-Exclude g]... [-Split кб] [-Branch]`.
 fn review_pack_command(args: &[String]) -> i32 {
     const NAME: &str = review_pack::COMMAND;
@@ -879,6 +864,9 @@ fn main() {
     if is_command(&command, sdd::COMMAND) {
         exit(sdd_command(&tokens[1..]));
     }
+    if is_command(&command, codex_audit::COMMAND) {
+        exit(codex_audit_command(&tokens[1..]));
+    }
     if is_command(&command, review_pack::COMMAND) {
         exit(review_pack_command(&tokens[1..]));
     }
@@ -902,12 +890,11 @@ fn main() {
             .and_then(|_| stderr.flush());
         exit(o.code);
     }
-    let root = plugin_root();
     // Параметр замість команди: довідка чи помилка виклику — та сама форма розбору, що в команд.
     if command.starts_with('-') {
         match cli::parse(&tokens[..1], &[]) {
             Ok(p) if p.help => {
-                print_help(root.as_deref().ok());
+                print_help();
                 exit(0);
             }
             Ok(_) => {}
@@ -918,8 +905,14 @@ fn main() {
             ),
         }
     }
-    let root = root.unwrap_or_else(|e| fail("kit", &e, 1));
-    exit(dispatch(&root, &tokens));
+    fail(
+        "kit",
+        &format!(
+            "невідома команда '{command}'; доступні: {}",
+            command_names().join(", ")
+        ),
+        2,
+    );
 }
 
 /// `kit pr-gate <крок> …` (ADR-0027 п. 3; межа безпеки ADR-0017).

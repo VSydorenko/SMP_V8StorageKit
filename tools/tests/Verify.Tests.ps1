@@ -93,10 +93,6 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
     # Вердикт, списки розбіжностей, крок вирівнювання — текст stdout; Merged — git-стан після -Apply.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
-        $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
-        $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
-            ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
-        foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit2')
         $script:Runner = Get-KitFakeRunnerPath
 

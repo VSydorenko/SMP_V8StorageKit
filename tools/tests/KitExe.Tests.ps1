@@ -1,7 +1,6 @@
 #Requires -Version 7
-# Вхід bin/kit.exe (ADR-0014): передача неперенесених команд
-# PowerShell-диспетчеру через KIT_ARGV, інваріанти «-Apply» і «KIT_ARGV» через kit.exe, дефект `-Ім'я:false`
-# через обгортку bin/ і запобіжник «закомічений бінарник = джерело».
+# Вхід bin/kit.exe (ADR-0014): дефект `-Ім'я:false` через обгортку bin/ і запобіжники «закомічений бінарник =
+# джерело» і «збірка поставки». Усі команди виконує сам kit.exe; PowerShell-диспетчера немає (#268).
 # Тести ходять у закомічений bin/kit.exe (через копію плагіна Copy-KitTools або напряму), не збирають його.
 
 BeforeAll {
@@ -38,83 +37,6 @@ BeforeAll {
             Out      = @($out.Result -split "`r?`n" | Where-Object { $_ -ne '' })
             Err      = @($err.Result -split "`r?`n" | Where-Object { $_ -ne '' })
         }
-    }
-}
-
-Describe 'kit.exe — канал KIT_ARGV до диспетчера' {
-    # Фальшивий плагін: справжній kit.exe у bin/ і заглушка tools/kit.ps1, що друкує токени з KIT_ARGV,
-    # байти stdin і пише в stderr. Заглушка читає САМЕ KIT_ARGV: без змінної — код 9.
-    BeforeAll {
-        $script:Fake = Join-Path $TestDrive 'fake-plugin'
-        New-Item -ItemType Directory -Path (Join-Path $script:Fake 'bin'), (Join-Path $script:Fake 'tools') -Force | Out-Null
-        Copy-Item -LiteralPath $script:KitExe -Destination (Join-Path $script:Fake 'bin/kit.exe')
-        Set-Content -LiteralPath (Join-Path $script:Fake 'tools/kit.ps1') -Encoding UTF8 -Value @'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$j = [Environment]::GetEnvironmentVariable('KIT_ARGV')
-if ($null -eq $j) { [Console]::Out.WriteLine('NO-KIT_ARGV'); exit 9 }
-$t = [System.Text.Json.JsonSerializer]::Deserialize[string[]]($j)
-if ($t[0] -eq 'code') { exit [int]$t[1] }
-foreach ($x in $t) { [Console]::Out.WriteLine("[$x]") }
-$ms = [System.IO.MemoryStream]::new()
-[Console]::OpenStandardInput().CopyTo($ms)
-[Console]::Out.WriteLine('STDIN ' + [Convert]::ToHexString($ms.ToArray()))
-[Console]::Error.WriteLine('STUB-STDERR')
-exit 4
-'@
-        $script:FakeExe = Join-Path $script:Fake 'bin/kit.exe'
-    }
-
-    It 'токени -Ім''я:false і -Apply:false доходять дослівно, stdin — байтами, stderr і код 4 — як є' {
-        $tokens = @('probe', "-Ім'я:знач ення", '-Apply:false', '', 'з "лапками"', 'хвіст\', '$env:X', '--', 'a&b|c', '%PATH%', 'кирилиця')
-        [byte[]]$bytes = 0..255
-        $r = Invoke-KitExe -Exe $script:FakeExe -Arguments $tokens -Stdin $bytes
-        $r.ExitCode | Should -Be 4 -Because ($r.Out + $r.Err -join "`n")
-        $r.Out | Select-Object -SkipLast 1 | Should -Be @($tokens | ForEach-Object { "[$_]" })
-        $r.Out[-1] | Should -Be ('STDIN ' + [Convert]::ToHexString($bytes))
-        $r.Err | Should -Be @('STUB-STDERR')
-    }
-
-    It 'код диспетчера — код kit.exe: спостережені коди = {0,1,2,3,4}' {
-        $seen = foreach ($c in 0..4) { (Invoke-KitExe -Exe $script:FakeExe -Arguments @('code', "$c")).ExitCode }
-        $seen | Should -Be @(0, 1, 2, 3, 4)
-    }
-}
-
-Describe 'Інваріанти через kit.exe — «-Apply» і «KIT_ARGV»' {
-    # Копія плагіна зі справжнім tools/kit.ps1 і bin/kit.exe. Заглушка лише в копії: probe-argv друкує свої токени й запускає дочірній процес, що дивиться на KIT_ARGV.
-    BeforeAll {
-        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
-        $script:KitRoot = Split-Path (Split-Path $script:Kit -Parent) -Parent
-        $script:CopyExe = Join-Path $script:KitRoot 'bin/kit.exe'
-        Set-Content -LiteralPath (Join-Path $script:KitRoot 'tools/commands/probe-argv.psm1') -Encoding UTF8 -Value @'
-function Invoke-KitProbeArgv {
-    param([string[]]$Arguments, [string]$RepoRoot)
-    foreach ($a in $Arguments) { Write-KitLine "TOKEN [$a]" }
-    # -EncodedCommand: текст дочірньої команди без лапкування аргументів нативного процесу.
-    $childCode = 'if ($null -eq $env:KIT_ARGV) { "CHILD KIT_ARGV absent" } else { "CHILD KIT_ARGV=$env:KIT_ARGV" }'
-    $child = & pwsh -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCode)))
-    Write-KitLine "$child"
-    return 0
-}
-Export-ModuleMember -Function Invoke-KitProbeArgv
-'@
-        Add-Content -LiteralPath (Join-Path $script:KitRoot 'tools/commands/process-commands.txt') -Value 'probe-argv' -Encoding UTF8
-        $script:Repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'repo')
-    }
-
-    It 'kit probe-argv -Apply:false — токен доходить цілим (не позиційний False), команда не отримує розщепленого -Apply' {
-        $r = Invoke-KitExe -Exe $script:CopyExe -Arguments @('probe-argv', '-Apply:false') -WorkDir $script:Repo
-        $r.ExitCode | Should -Be 0 -Because ($r.Err -join "`n")
-        $r.Out | Should -Contain 'TOKEN [-Apply:false]'
-        $r.Out | Should -Not -Contain 'TOKEN [False]'
-    }
-
-    It 'токени прийшли з KIT_ARGV, а дочірній процес команди KIT_ARGV не бачить' {
-        $r = Invoke-KitExe -Exe $script:CopyExe -Arguments @('probe-argv', '-X:знач ення') -WorkDir $script:Repo
-        $r.ExitCode | Should -Be 0 -Because ($r.Err -join "`n")
-        # `pwsh -File` розщепив би цей токен на два — цілий доводить канал KIT_ARGV.
-        $r.Out | Should -Contain 'TOKEN [-X:знач ення]'
-        $r.Out | Should -Contain 'CHILD KIT_ARGV absent'
     }
 }
 

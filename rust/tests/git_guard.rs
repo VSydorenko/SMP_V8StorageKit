@@ -74,9 +74,9 @@ const ALLOWED_ENV: &[(&str, &str)] = &[("src/unica.rs", "default_registry")];
 /// мусить відповідати рівно одному місцю в коді — застарілий запис теж червоне.
 const ALLOWED_DYNAMIC: &[(&str, &str, &str)] = &[
     (
-        "src/main.rs",
-        "&pwsh",
-        "передача команди PowerShell-диспетчеру",
+        "src/codex_audit.rs",
+        "&cfg.bin",
+        "Codex CLI за codex.bin профілю чи codex.exe з пакета npm: аудит і рев'ю (#268)",
     ),
     (
         "src/proc.rs",

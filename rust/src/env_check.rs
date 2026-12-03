@@ -1,8 +1,8 @@
 // `kit env` (перенос `tools/check-environment.ps1`, ADR-0027 п. 3, #254): перевірка середовища, потрібного kit. Лише
 // читання: платформу не запускає, git-команд, що змінюють стан, не виконує, нічого не встановлює. Категорії у виводі
 // відповідають реальним залежностям: «Конвеєр» — без цього конвеєр не працює (код виходу 1, коли хоч одна умова
-// провалена); «Процес» (gh — pr-gate, Node — visual-companion) і «Розробка kit» (Pester) — попередження, код не
-// змінюють. Перевірку модуля powershell-yaml прибрано: YAML читає Rust (ADR-0018). Поведінка й тексти — як у
+// провалена); «Процес» (gh — pr-gate, Node — visual-companion) і «Розробка kit» (PowerShell 7+ і Pester — тести й
+// збірка) — попередження, код не змінюють. Конвеєр PowerShell не потребує (#268): усі команди виконує kit.exe. Перевірку модуля powershell-yaml прибрано: YAML читає Rust (ADR-0018). Поведінка й тексти — як у
 // PowerShell-версії (дефектів не виправляємо).
 
 use crate::{git, proc, unica};
@@ -183,7 +183,7 @@ fn pwsh_checks() -> (Check, Check) {
         return (
             check(
                 ps_name,
-                Category::Pipeline,
+                Category::Dev,
                 false,
                 "pwsh не знайдено в PATH".into(),
             ),
@@ -203,7 +203,7 @@ fn pwsh_checks() -> (Check, Check) {
         Err(e) => {
             let why = format!("pwsh знайдено ({}), але не виконався: {e}", pwsh.display());
             return (
-                check(ps_name, Category::Pipeline, false, why.clone()),
+                check(ps_name, Category::Dev, false, why.clone()),
                 check(
                     pester_name,
                     Category::Dev,
@@ -217,9 +217,9 @@ fn pwsh_checks() -> (Check, Check) {
     let ps_ok = first_major(&ps_version).is_some_and(|m| m >= 7);
     let ps = check(
         ps_name,
-        Category::Pipeline,
+        Category::Dev,
         ps_ok,
-        format!("{ps_version} — скрипти оголошують #Requires -Version 7"),
+        format!("{ps_version} — тести Pester і збірка kit.exe (tools/*.ps1)"),
     );
     let pester = match lines.get(1) {
         None => check(
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn blocking_pipeline_check_gives_code_1_and_install_hint() {
         let checks = vec![
-            c("PowerShell 7+", Category::Pipeline, true),
+            c("PowerShell 7+", Category::Dev, true),
             c("Плагін unica 0.16", Category::Pipeline, false),
         ];
         let h = Hints {
@@ -484,9 +484,25 @@ mod tests {
     }
 
     #[test]
+    fn missing_powershell_is_a_dev_warning_not_a_pipeline_blocker() {
+        let checks = vec![
+            c("PowerShell 7+", Category::Dev, false),
+            c("git ≥ 2.38", Category::Pipeline, true),
+        ];
+        let (text, code) = render(&checks, &hints());
+        assert_eq!(code, 0);
+        assert!(text.contains("Конвеєр запуститься: усі обов'язкові умови виконано."));
+        let dev = text
+            .split("Розробка kit:")
+            .nth(1)
+            .expect("розділ «Розробка kit»");
+        assert!(dev.contains("PowerShell 7+"), "{text}");
+    }
+
+    #[test]
     fn warnings_never_change_the_exit_code() {
         let checks = vec![
-            c("PowerShell 7+", Category::Pipeline, true),
+            c("PowerShell 7+", Category::Dev, true),
             c("gh (GitHub CLI)", Category::Process, false),
             c("Node 22+", Category::Process, false),
             c("Pester 5+", Category::Dev, false),

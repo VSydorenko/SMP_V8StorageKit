@@ -29,6 +29,32 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
 unsafe extern "system" {
     fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
     fn GetWindowsDirectoryW(buffer: *mut u16, size: u32) -> u32;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+    fn GetProcessTimes(
+        process: *mut core::ffi::c_void,
+        creation: *mut u64,
+        exit: *mut u64,
+        kernel: *mut u64,
+        user: *mut u64,
+    ) -> i32;
+    fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+}
+
+/// Час створення живого процесу `pid` — `FILETIME` (100 нс від 1601-01-01 UTC), як `Process.StartTime.ToFileTimeUtc()`.
+/// `None` — процесу немає (чи його не відкрито): замок `codex-audit` мертвого власника не тримає.
+pub fn process_start_time(pid: u32) -> Option<u64> {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    // SAFETY: хендл відкрито й закрито тут; чотири вихідні покажчики — на локальні змінні.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let (mut c, mut e, mut k, mut u) = (0u64, 0u64, 0u64, 0u64);
+        let ok = GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u);
+        CloseHandle(h);
+        (ok != 0).then_some(c)
+    }
 }
 
 /// Тека з системного виклику `GetSystemDirectoryW`/`GetWindowsDirectoryW`; збій — `None`. Виклик повертає

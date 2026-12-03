@@ -69,8 +69,13 @@ Describe 'Запобіжник словника: поверхня Уніки 0.1
                     if ($scan) { [pscustomobject]@{ File = $f.FullName; Line = $n; Text = $line } }
                 }
             }
-            $code = @(Get-ChildItem -LiteralPath (Join-Path $Root 'tools/commands'), (Join-Path $Root 'tools/lib') -Filter '*.psm1' -File) +
-                    @(Get-Item -LiteralPath (Join-Path $Root 'tools/kit.ps1'), (Join-Path $Root 'tools/check-environment.ps1'))
+            # Теки tools/commands і tools/lib на дереві kit прибрано (#268), але дерево до адаптації (негативний контроль) їх має.
+            $code = @(foreach ($d in 'tools/commands', 'tools/lib') {
+                    $dir = Join-Path $Root $d
+                    if (Test-Path -LiteralPath $dir) { Get-ChildItem -LiteralPath $dir -Filter '*.psm1' -File }
+                }) +
+                @('tools/kit.ps1', 'tools/check-environment.ps1' | ForEach-Object { Join-Path $Root $_ } |
+                    Where-Object { Test-Path -LiteralPath $_ } | Get-Item)
             foreach ($f in $code) {
                 $text = [regex]::Replace((Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8), '(?s)<#.*?#>', { param($m) "`n" * ($m.Value.Split("`n").Count - 1) })
                 $n = 0
@@ -93,9 +98,9 @@ Describe 'Запобіжник словника: поверхня Уніки 0.1
     It 'upgrades.md без заголовка «1.4.0 → 1.6.0» — виняток, а не порожній скан' {
         $root = Join-Path $TestDrive 'no-header'
         $ref = Join-Path $root 'skills/onboarding/references'
-        New-Item -ItemType Directory -Path $ref, (Join-Path $root 'templates'), (Join-Path $root 'tools/commands'), (Join-Path $root 'tools/lib') -Force | Out-Null
+        New-Item -ItemType Directory -Path $ref, (Join-Path $root 'templates'), (Join-Path $root 'tools') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $ref 'upgrades.md') -Encoding UTF8 -Value "## 1.3.1 → 1.4.0`n`nunica_task_get"
-        New-Item -ItemType File -Path (Join-Path $root 'tools/kit.ps1'), (Join-Path $root 'tools/check-environment.ps1') -Force | Out-Null
+        New-Item -ItemType File -Path (Join-Path $root 'tools/check-environment.ps1') -Force | Out-Null
         { @(Get-ScannedLines -Root $root) } | Should -Throw '*немає заголовка розділу переходу*'
     }
 

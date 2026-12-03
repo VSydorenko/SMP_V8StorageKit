@@ -1,49 +1,31 @@
 #Requires -Version 7
-Describe 'kit.ps1 — диспетчер команд процесу' {
-    # Диспетчер виконує лише команди процесу (tools/commands/process-commands.txt): усі команди сховища виконує
-    # kit.exe (Rust), і до диспетчера вони не доходять.
+Describe 'kit.exe — вибір команди за іменем' {
+    # Усі команди виконує kit.exe (Rust); PowerShell-диспетчера немає (#268).
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
-        function script:Invoke-Kit {
-            param([string[]]$Arguments)
-            $out = & pwsh -NoProfile -File $script:Kit @Arguments 2>&1 | Out-String
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
-        }
         $script:Repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'repo')
     }
 
-    # Один контракт кодів (ADR-0014, tools/lib/KitCli.psm1): 0 — виконано; 1 — зупинка; 2 — помилка виклику
+    # Один контракт кодів (ADR-0014): 0 — виконано; 1 — зупинка; 2 — помилка виклику
     # (невідома команда, розбір аргументів); 3 — не перевірено; 4 — виконано, є наступний крок.
     # Помилка — `<команда>: ERROR …` у stderr.
-    It 'без команди — помилка виклику з переліком доступних, код 2' {
-        $r = Invoke-Kit @()
+    It 'без команди — помилка виклику, код 2' {
+        $r = Invoke-KitCommand -Kit $script:Kit
         $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike '*команду не вказано; доступні: codex-audit*'
+        $r.Output | Should -BeLike '*kit: ERROR команду не вказано*'
     }
 
     It 'невідома команда — помилка виклику з переліком доступних, код 2' {
-        $r = Invoke-Kit @('frobnicate', '-RepoRoot', $script:Repo)
+        $r = Invoke-KitCommand -Kit $script:Kit -Command 'frobnicate' -Repo $script:Repo
         $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike "*'frobnicate'*доступні: codex-audit*"
+        $r.Output | Should -BeLike "*kit: ERROR невідома команда 'frobnicate'; доступні: *"
+        foreach ($name in 'check', 'codex-audit', 'sync', 'sdd') { $r.Output | Should -BeLike "*$name*" }
     }
 
-    It 'команда сховища (sync) диспетчеру не належить — помилка виклику, код 2; її виконує kit.exe' {
-        $r = Invoke-Kit @('sync', '-RepoRoot', $script:Repo)
-        $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike "*невідома команда 'sync'*"
-    }
-
-    It 'KIT_ARGV, що не є JSON-масивом рядків, — помилка виклику, код 2' {
-        $env:KIT_ARGV = '{"не":"масив"}'
-        try { $r = Invoke-Kit @() } finally { Remove-Item Env:KIT_ARGV -ErrorAction SilentlyContinue }
-        $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike '*KIT_ARGV не розібрано*'
-    }
-
-    It 'sync: -ForVersion і -SkipVersion — числові параметри kit.exe, а не прапорці: без значення код 2' {
-        # sync виконує kit.exe (2.0.38): тип параметра доводить поведінка справжньої команди, а не оголошення
-        # в Invoke-KitSync. Прапорець не вимагав би значення, а значення-не-число пройшло б тихо.
+    It 'sync: -ForVersion і -SkipVersion — числові параметри, а не прапорці: без значення код 2' {
+        # Тип параметра доводить поведінка справжньої команди, а не оголошення. Прапорець не вимагав би
+        # значення, а значення-не-число пройшло б тихо.
         $exe = Get-KitExe -Kit $script:Kit
         $out = & $exe sync -RepoRoot $script:Repo -ForVersion 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 2
@@ -55,43 +37,6 @@ Describe 'kit.ps1 — диспетчер команд процесу' {
         $out = & $exe sync -RepoRoot $script:Repo -SkipVersion abc 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 2
         $out | Should -BeLike '*sync: ERROR -SkipVersion*не є цілим числом*'
-    }
-
-    It 'жодна команда не оголошує параметра, якого не вживає' {
-        # Клас дефектів, знайдений на живому прогоні (SimplyConnect, 2026-09-15): provision
-        # оголошував -Source і мовчки його ігнорував, тож звуження не відбувалось, а помилки
-        # не було — створювались бази агента для ВСІХ воркспейсів. Те саме мав install-hooks
-        # (-Workspace і -Source). Причина структурна: kit.ps1 клав Source/Workspace у splat
-        # для кожної команди, тож команда мусила оголосити параметр, навіть якщо не вживає.
-        # Текстовий grep тут не годиться (згадка в коментарі рахувалась би за використання) —
-        # тому AST: шукаємо використання змінної в тілі функції ПОЗА param-блоком.
-        $commandsDir = Join-Path (Split-Path $script:Kit -Parent) 'commands'
-        $bad = [System.Collections.Generic.List[string]]::new()
-        foreach ($file in Get-ChildItem -LiteralPath $commandsDir -Filter '*.psm1') {
-            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
-            $funcs = $ast.FindAll({
-                param($n)
-                $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -like 'Invoke-Kit*'
-            }, $true)
-            foreach ($fn in $funcs) {
-                $paramBlock = $fn.Body.ParamBlock
-                if (-not $paramBlock) { continue }
-                $paramEnd = $paramBlock.Extent.EndOffset
-                foreach ($p in $paramBlock.Parameters) {
-                    $name = $p.Name.VariablePath.UserPath
-                    $uses = $fn.Body.FindAll({
-                        param($n)
-                        $n -is [System.Management.Automation.Language.VariableExpressionAst] -and
-                        $n.VariablePath.UserPath -eq $name -and
-                        $n.Extent.StartOffset -gt $paramEnd
-                    }, $true)
-                    if (@($uses).Count -eq 0) {
-                        $bad.Add("$($file.Name): $($fn.Name) оголошує -$name і жодного разу не читає")
-                    }
-                }
-            }
-        }
-        ($bad -join "`n") | Should -BeNullOrEmpty
     }
 }
 
@@ -120,7 +65,7 @@ Describe 'Copy-KitTools — повнота пісочниці' {
 }
 
 Describe 'Контракт кодів — кожен код справжньою командою підпроцесом' {
-    # Код береться з $LASTEXITCODE підпроцесу справжнього tools/kit.ps1, у множину йде СПОСТЕРЕЖЕНИЙ
+    # Код береться з $LASTEXITCODE підпроцесу справжнього bin/kit.exe, у множину йде СПОСТЕРЕЖЕНИЙ
     # код, не очікуваний: випадок, що свідомо віддає інший код, червонить останнє твердження.
     BeforeAll {
         . (Join-Path $PSScriptRoot 'fixtures/SessionCheckSetup.ps1')
@@ -140,9 +85,7 @@ Describe 'Контракт кодів — кожен код справжньою
             $errFile = Join-Path $TestDrive "codes-err-$([guid]::NewGuid()).txt"
             Push-Location $Cwd
             try {
-                # check, session-check, pr-gate і sync виконує kit.exe сам, решту — диспетчер.
-                if ($Arguments[0] -in 'check', 'session-check', 'pr-gate', 'sync') { $out = & (Get-KitExe -Kit $script:Kit) @Arguments 2>$errFile }
-                else { $out = & pwsh -NoProfile -File $script:Kit @Arguments 2>$errFile }
+                $out = & (Get-KitExe -Kit $script:Kit) @Arguments 2>$errFile
                 $code = $LASTEXITCODE
             }
             finally { Pop-Location }

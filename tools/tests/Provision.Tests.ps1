@@ -144,8 +144,7 @@ Describe 'kit provision — прев''ю і зупинки без платфор
         }
     }
     It 'У pwsh -Command $LASTEXITCODE виставлено — 1 на зупинці, 0 на успіху (раніше порожній)' {
-        # Без явного `exit 0` у кінці kit.ps1 скрипт, що відпрацював, не встановлює $LASTEXITCODE: у
-        # `pwsh -Command "& kit.ps1 …; $LASTEXITCODE"` змінна порожня. Тест міряє саме цю форму виклику, не -File.
+        # Форма виклику `pwsh -Command "& kit.exe …; $LASTEXITCODE"` (не -File): код виходу kit.exe має дійти до оболонки.
         $stop = New-KitFakeRepo -Root (Join-Path $TestDrive 'exit-stop') -WithHooks
         Add-KitOwnerTree -Repo $stop
         New-Item -ItemType Directory -Path (Join-Path $stop 'Alpha_SMB/build/ib') -Force | Out-Null
@@ -707,10 +706,6 @@ Describe 'kit provision — CreatedBy у результаті (хто створ
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         # Основа за умовчанням НЕ vendor: для основи vendor provision бази не створює — це перевіряє окремий тест.
         $PSDefaultParameterValues['New-KitFakeRepo:DefaultConfigTruth'] = 'dump'
-        $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
-        $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
-            ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
-        foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         $script:StorageWs2 = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
             @{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }
