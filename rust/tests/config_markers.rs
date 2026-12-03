@@ -1,17 +1,16 @@
 // Маркерні тести інваріантів безпеки (ADR-0021 п. 5): секрети й ключі/значення YAML, що не пройшли перевірку,
-// не з'являються ні в `Display`/`Debug` помилок і знахідок модуля `config`, ні в stdout/stderr підкоманди
-// `kit config-preflight`. Маркер — ASCII без спецсимволів JSON (інакше JSON друкує \uXXXX і пошук підрядка сліпий),
+// не з'являються ні в `Display`/`Debug` помилок і знахідок модуля `config`, ні в JSON його результату
+// (`config::preflight::report_json`). Маркер — ASCII без спецсимволів JSON (інакше JSON друкує \uXXXX і пошук підрядка сліпий),
 // плюс варіант з `"` (шукається алфавітна частина; так маркер доходить до `Assert-V8SecretQuoteFree`) і з
 // багатобайтовими символами біля роздільників (`;`, `=`, лапка).
 //
 // Самої присутності маркера у файлі мало: префлайт міг зупинитись раніше. Тому кожен випадок має позитивного двійника:
 // той самий вхід дає очікувану знахідку чи помилку СВОГО класу, а пароль — ознаку «задано» в JSON, тобто маркер
-// пройшов шлях, що його вивів би. Двійник перевіряється і на JSON модуля, і на JSON підкоманди.
+// пройшов шлях, що його вивів би.
 
 use kit::config::{Mode, agent_base, agent_base_collisions, preflight};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const TOKEN: &str = "ZQMRK7";
 
@@ -397,7 +396,7 @@ fn write_case(dir: &Path, c: &Case, value: &str) -> String {
 }
 
 /// Усе, що модуль `config` може показати людині для цього репозиторію: `Display`/`Debug` помилок і знахідок,
-/// `Debug` контексту (з типами секретів), бази агента й перетинів, JSON підкоманди — у всіх режимах.
+/// `Debug` контексту (з типами секретів), бази агента й перетинів, JSON результату — у всіх режимах.
 fn module_channels(dir: &Path) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for mode in [Mode::Strict, Mode::Lenient, Mode::Check] {
@@ -433,15 +432,6 @@ fn module_channels(dir: &Path) -> Vec<(String, String)> {
     out
 }
 
-fn cli(dir: &Path, mode: &str) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_kit"))
-        .args(["config-preflight", "-RepoRoot"])
-        .arg(dir)
-        .args(["-Mode", mode])
-        .output()
-        .unwrap()
-}
-
 /// Двійник: очікувана знахідка чи помилка власного класу, ознака «задано» — у JSON.
 fn expectation_holds(v: &Value, expect: &Expect) -> bool {
     match expect {
@@ -462,7 +452,7 @@ fn expectation_holds(v: &Value, expect: &Expect) -> bool {
 }
 
 #[test]
-fn markers_never_reach_module_or_subcommand_output() {
+fn markers_never_reach_module_output() {
     let mut total = 0;
     for (idx, c) in cases().iter().enumerate() {
         for (label, value, is_quote) in VARIANTS {
@@ -491,42 +481,13 @@ fn markers_never_reach_module_or_subcommand_output() {
                     "{ctx_name}: маркер у каналі «{channel}»:\n{text}"
                 );
             }
-
-            // Канали підкоманди: stdout і stderr у всіх режимах; двійник на JSON підкоманди.
-            for mode in ["Strict", "Lenient", "Check"] {
-                let out = cli(&dir, mode);
-                let (stdout, stderr) = (
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr),
-                );
-                assert_eq!(
-                    out.status.code(),
-                    Some(0),
-                    "{ctx_name} [{mode}]: код виходу, stderr: {stderr}"
-                );
-                assert!(
-                    !stdout.contains(TOKEN),
-                    "{ctx_name} [{mode}]: маркер у stdout:\n{stdout}"
-                );
-                assert!(
-                    !stderr.contains(TOKEN),
-                    "{ctx_name} [{mode}]: маркер у stderr:\n{stderr}"
-                );
-                if mode == "Lenient" {
-                    let v: Value = serde_json::from_str(&stdout).unwrap();
-                    assert!(
-                        expectation_holds(&v, &c.expect),
-                        "{ctx_name}: двійник не знайшов свого класу в JSON підкоманди:\n{stdout}"
-                    );
-                }
-            }
         }
     }
     // Нижня межа: випадки справді виконано (порожній перелік не дає «зеленого нічого»).
     assert!(total >= 100, "виконано лише {total} маркерних випадків");
 }
 
-// Контроль, що вміє впасти: якби підкоманда друкувала пароль, пошук маркера його знайшов би.
+// Контроль, що вміє впасти: якби JSON результату друкував пароль, пошук маркера його знайшов би.
 #[test]
 fn control_marker_search_can_fail() {
     let dir = tmp("control");
@@ -536,11 +497,6 @@ fn control_marker_search_can_fail() {
         format!("storages:\n  cf: {{ user: '{TOKEN}' }}\n"),
     )
     .unwrap();
-    let out = cli(&dir, "Lenient");
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains(TOKEN),
-        "пошук маркера сліпий: друкований користувач не знайдений"
-    );
     let report =
         kit::config::preflight::report_json(&dir, Mode::Lenient, None, None, &[]).to_string();
     assert!(report.contains(TOKEN));

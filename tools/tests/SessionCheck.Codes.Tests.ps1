@@ -5,7 +5,6 @@
 Describe 'kit session-check — коди, відбиток, читання сховищ' {
     BeforeAll {
         . (Join-Path $PSScriptRoot 'fixtures/SessionCheckSetup.ps1')
-        Import-Module (Resolve-Path "$PSScriptRoot/../lib/Preflight.psm1").Path -Force
         $script:Who = "$env:USERDOMAIN\$env:USERNAME"
 
         # Заборона читання теки поточному користувачеві (успадковується вниз). Знімається в finally кожного тесту —
@@ -67,8 +66,7 @@ Describe 'kit session-check — коди, відбиток, читання сх�
     }
 
     Context 'відбиток сховища: паритет із sync і звірка без допуску' {
-        # sync пише відбиток зі StoragePath джерела, яке дав PowerShell-префлайт (Write-KitStorageImprint -StoragePath
-        # $src.StoragePath). Шлях у накладці навмисно в формі, яку легко записати інакше, ніж прочитати: `/` замість `\`
+        # sync пише відбиток зі StoragePath джерела так, як його записано в накладці (тут його пише Write-KitStorageImprint). Шлях у накладці навмисно в формі, яку легко записати інакше, ніж прочитати: `/` замість `\`
         # після диска і кінцевий `\` (відносний шлях префлайт відхиляє формою, тож його тут бути не може). Rust-префлайт
         # мусить прочитати той самий рядок і привʼязати до нього відбиток.
         BeforeAll {
@@ -81,10 +79,8 @@ Describe 'kit session-check — коди, відбиток, читання сх�
                 }
                 $written = $s.Substring(0, 3) + $s.Substring(3).Replace('\', '/') + '\'
                 $repo = New-Repo -Name $Name -StoragePath $written -MirrorDate $script:Old -Merge:(-not $Unmerged)
-                $ctx = Invoke-KitPreflight -RepoRoot $repo -Mode Lenient
-                $src = @(Select-KitSources -Context $ctx -Truth storage)[0]
-                $src.StoragePath | Should -BeExactly $written -Because 'відбиток пишеться з того, що віддає префлайт'
-                Write-KitStorageImprint -RepoRoot $repo -Key $src.Key -StoragePath $src.StoragePath -Version 1 | Out-Null
+                Write-KitStorageImprint -RepoRoot $repo -Key 'Alpha_SMB' -StoragePath $written -Version 1 | Out-Null
+
                 [pscustomobject]@{ Repo = $repo; Storage = $s }
             }
             $script:Exact = '*на версії 1, main містить усе (відбиток прочитано *UTC)*'

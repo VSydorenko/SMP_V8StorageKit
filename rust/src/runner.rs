@@ -3,12 +3,12 @@
 //
 // Шлях раннера — лише з `install_path` установленої Уніки (`installed_runner`) або з явного параметра;
 // з маніфесту, накладки й оточення — ніколи. Динамічний `Command::new` у модулі один — приватна функція
-// `runner_command`; `exec`, `exec_inherit` і `run` ідуть через неї. Код виходу раннера, `ok` і `error`
+// `runner_command`; `exec` і `run` ідуть через неї. Код виходу раннера, `ok` і `error`
 // конверта kit не перетлумачує, вивід не маскує. Тексти помилок — ті самі, що в `Runner.psm1`.
 
 use crate::{proc, unica};
 use serde_json::Value;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -285,20 +285,6 @@ pub fn exec_with_grace(
             }
         }
     }
-}
-
-/// Запуск з успадкованими stdin, stdout і stderr (`kit runner-exec`): байти йдуть без перетворень, код —
-/// код раннера.
-pub fn exec_inherit(runner: &Path, cwd: &Path, args: &[OsString]) -> Result<i32, RunError> {
-    let mut cmd = runner_command(runner, cwd, args)?;
-    cmd.stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
-    let status = cmd.status().map_err(|e| RunError::Spawn {
-        runner: runner.display().to_string(),
-        message: e.to_string(),
-    })?;
-    Ok(status.code().unwrap_or(1))
 }
 
 /// Запуск з `--config <workspace_dir>/v8project.yaml`, аргументами й `--json-message`; робоча тека —

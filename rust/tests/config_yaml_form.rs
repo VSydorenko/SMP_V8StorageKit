@@ -10,7 +10,6 @@ use kit::config::manifest::read_manifest;
 use kit::config::overlay::read_overlay;
 use kit::config::yaml::{Emptiness, read_yaml};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const MARKER: &str = "ZQMRK7";
@@ -104,39 +103,31 @@ fn laughs(depth: usize) -> String {
     text
 }
 
-/// Запускає підкоманду, чекає не довше `ceiling`; повертає (код, stdout, stderr) або `None` на зависанні.
+/// Запускає префлайт (API крейта) у потоці з великим стеком, чекає не довше `ceiling`; повертає (код, JSON, stderr) або
+/// `None` на зависанні. Паніка потоку — код 101 і текст паніки в stderr: така перевірка червоніє, коли розбір панікує.
 fn run_with_ceiling(
     dir: &Path,
     mode: &str,
     ceiling: Duration,
 ) -> Option<(Option<i32>, String, String)> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_kit"))
-        .args(["config-preflight", "-RepoRoot"])
-        .arg(dir)
-        .args(["-Mode", mode])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mode = kit::config::Mode::parse(mode).expect("режим");
+    let dir = dir.to_path_buf();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            let json = kit::config::preflight::report_json(&dir, mode, None, None, &[]).to_string();
+            let _ = tx.send(json);
+        })
         .unwrap();
-    let start = Instant::now();
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            let out = child.wait_with_output().unwrap();
-            return Some((
-                out.status.code(),
-                String::from_utf8_lossy(&out.stdout).into_owned(),
-                String::from_utf8_lossy(&out.stderr).into_owned(),
-            ));
+    match rx.recv_timeout(ceiling) {
+        Ok(json) => Some((Some(0), json, String::new())),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Some((Some(101), String::new(), kit::PANIC_TEXT.to_string()))
         }
-        if start.elapsed() > ceiling {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
     }
 }
-
 fn valid_manifest() -> &'static str {
     "version: 1\nproduct: P\nworkspaces:\n  - path: ws\n    sources:\n      ext: { truth: git }\n"
 }

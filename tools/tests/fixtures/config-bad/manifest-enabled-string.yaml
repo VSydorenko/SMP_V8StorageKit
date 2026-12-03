@@ -1,9 +1,0 @@
-#@ target: manifest
-#@ check: manifest
-#@ starts: Маніфест {path}, воркспейс 'Alpha_SMB', джерело 'base' — enabled: має бути булевим значенням true або false без лапок (значення не друкується).
-version: 1
-product: Fake
-workspaces:
-  - path: Alpha_SMB
-    sources:
-      base: { truth: git, enabled: 'false', reason: 'сховище закрите' }

@@ -15,7 +15,7 @@
 
 ## Формат
 
-Цей формат читають `kit-scan`, `kit-setup` (модуль `tools/lib/KitVersion.psm1`) і хук старту сесії
+Цей формат читають `kit-scan`, `kit-setup` (модуль `rust/src/changelog.rs`) і хук старту сесії
 (`kit.exe session-start`, функція `upgrade_hint` у `rust/src/session_start.rs`). Не міняйте його без зміни обох.
 
 - Запис: заголовок другого рівня `<x.y.z> — <РРРР-ММ-ДД>`. Новий запис — зверху, кожна версія один раз.
@@ -25,6 +25,18 @@
 - Номер версії обирає власник: лінію (minor) він міняє сам; наявність дій у чеклісті її не міняє.
 - Кожна зміна, яку мають побачити споживачі (`skills/`, `agents/`, `hooks/`, `tools/`, `bin/`,
   `.claude-plugin/`), піднімає версію в `plugin.json` і додає запис сюди.
+
+## 2.0.39 — 2026-12-03
+
+### Що змінилось
+
+- Прибрано PowerShell-код сховища (#137): усі команди сховища давно виконує `kit.exe`, і їхні PowerShell-копії та модулі `tools/lib` видалено. У PowerShell лишилась одна команда процесу — `codex-audit` (диспетчер `tools/kit.ps1`, модулі `KitCli`, `KitProfile`, `PathSafety`) і обгортка `tools/check-environment.ps1` над `kit.exe env`.
+- Прибрано приховані підкоманди `kit.exe` для PowerShell: `config-preflight`, `runner-exec`, `tool-verdicts`.
+- Модуль `powershell-yaml` більше не потрібен: жодна лишена команда не читає YAML у PowerShell.
+
+### Чекліст оновлення проєкту
+
+- [ ] Модуль `powershell-yaml` можна видалити з машини (`Uninstall-Module powershell-yaml`); kit його не використовує.
 
 ## 2.0.38 — 2026-12-03
 

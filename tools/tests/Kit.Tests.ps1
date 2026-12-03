@@ -1,31 +1,10 @@
 #Requires -Version 7
-Describe 'kit.ps1 — диспетчер команд' {
+Describe 'kit.ps1 — диспетчер команд процесу' {
+    # Диспетчер виконує лише команди процесу (tools/commands/process-commands.txt): усі команди сховища виконує
+    # kit.exe (Rust), і до диспетчера вони не доходять.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
-
-        # Тестова команда: друкує, що отримала. Живе лише в копії — у справжньому tools/commands її немає.
-        # Write-Host, не return: контракт команди суворий — success stream несе лише $null
-        # або {ExitCode; …}, людське йде через Write-Host. probe зображає справжню команду
-        # (check друкує саме так), тож і тут повернене значення диспетчер не показує.
-        Set-Content -LiteralPath (Join-Path (Split-Path $script:Kit) 'commands/probe.psm1') -Encoding UTF8 -Value @'
-function Invoke-KitProbe {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]$Context,
-        [string]$Workspace,
-        [string]$Source,
-        [bool]$Apply,
-        [string]$Ref = 'HEAD',
-        [switch]$Force,
-        [switch]$Throw
-    )
-    if ($Throw) { throw 'PROBE-THROW: симульований збій команди' }
-    Write-Host "PROBE workspaces=$($Context.Workspaces.Count) ws=$Workspace src=$Source apply=$Apply ref=$Ref force=$Force main=$($Context.MainBranch)"
-}
-Export-ModuleMember -Function Invoke-KitProbe
-'@
-
         function script:Invoke-Kit {
             param([string[]]$Arguments)
             $out = & pwsh -NoProfile -File $script:Kit @Arguments 2>&1 | Out-String
@@ -34,51 +13,32 @@ Export-ModuleMember -Function Invoke-KitProbe
         $script:Repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'repo')
     }
 
-    # Один контракт кодів (ADR-0014, tools/lib/KitCli.psm1): 0 — виконано; 1 — зупинка (throw
-    # префлайту чи команди) або check із помилками; 2 — помилка виклику (невідома команда, розбір
-    # аргументів, перетворення типу); 3 — не перевірено; 4 — виконано, є наступний крок (sync: злиття
-    # не виконано; verify і session-check: є що робити). Помилка — `<команда>: ERROR …` у stderr.
+    # Один контракт кодів (ADR-0014, tools/lib/KitCli.psm1): 0 — виконано; 1 — зупинка; 2 — помилка виклику
+    # (невідома команда, розбір аргументів); 3 — не перевірено; 4 — виконано, є наступний крок.
+    # Помилка — `<команда>: ERROR …` у stderr.
     It 'без команди — помилка виклику з переліком доступних, код 2' {
-        $r = Invoke-Kit @('-RepoRoot', $script:Repo)
+        $r = Invoke-Kit @()
         $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike '*probe*'
+        $r.Output | Should -BeLike '*команду не вказано; доступні: codex-audit*'
     }
 
     It 'невідома команда — помилка виклику з переліком доступних, код 2' {
         $r = Invoke-Kit @('frobnicate', '-RepoRoot', $script:Repo)
         $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike "*'frobnicate'*probe*"
+        $r.Output | Should -BeLike "*'frobnicate'*доступні: codex-audit*"
     }
 
-    It 'спільні й власні параметри доходять до команди; контекст після префлайту' {
-        $r = Invoke-Kit @('probe', '-RepoRoot', $script:Repo, '-Workspace', 'Alpha_SMB', '-Ref', 'main', '-Force')
-        $r.ExitCode | Should -Be 0
-        $r.Output | Should -BeLike '*PROBE workspaces=1 ws=Alpha_SMB src= apply=False ref=main force=True main=main*'
-    }
-
-    It '-Apply передається як $true' {
-        $r = Invoke-Kit @('probe', '-RepoRoot', $script:Repo, '-Apply')
-        $r.Output | Should -BeLike '*apply=True*'
-    }
-
-    It '-Force без значення (кінець аргументів) — справжній [switch], диспетчер підставляє $true' {
-        # Регресійний доказ на саму механіку: -Force — останній токен, наступного
-        # значення немає, і диспетчер має розпізнати, що параметр — [switch], а не вимагати
-        # значення (як він тепер вимагає для будь-якого іншого типу — тест нижче).
-        $r = Invoke-Kit @('probe', '-RepoRoot', $script:Repo, '-Force')
-        $r.ExitCode | Should -Be 0
-        $r.Output | Should -BeLike '*force=True*'
-    }
-
-    It '-Ref без значення — параметр НЕ [switch], диспетчер вимагає значення, код 2' {
-        # Ref — [string], не [switch]: -Ref останнім токеном (значення немає) мав би раніше
-        # мовчки зв'язатися як $true (перетворений на рядок 'True') — тепер диспетчер сам
-        # зупиняє виклик, ще до Invoke-KitProbe. Той самий механізм, що захищає -Version у
-        # verify — тут перевірений на нейтральній probe-команді.
-        $r = Invoke-Kit @('probe', '-RepoRoot', $script:Repo, '-Ref')
+    It 'команда сховища (sync) диспетчеру не належить — помилка виклику, код 2; її виконує kit.exe' {
+        $r = Invoke-Kit @('sync', '-RepoRoot', $script:Repo)
         $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike '*-Ref*'
-        $r.Output | Should -Not -BeLikeExactly '*PROBE*'
+        $r.Output | Should -BeLike "*невідома команда 'sync'*"
+    }
+
+    It 'KIT_ARGV, що не є JSON-масивом рядків, — помилка виклику, код 2' {
+        $env:KIT_ARGV = '{"не":"масив"}'
+        try { $r = Invoke-Kit @() } finally { Remove-Item Env:KIT_ARGV -ErrorAction SilentlyContinue }
+        $r.ExitCode | Should -Be 2
+        $r.Output | Should -BeLike '*KIT_ARGV не розібрано*'
     }
 
     It 'sync: -ForVersion і -SkipVersion — числові параметри kit.exe, а не прапорці: без значення код 2' {
@@ -95,36 +55,6 @@ Export-ModuleMember -Function Invoke-KitProbe
         $out = & $exe sync -RepoRoot $script:Repo -SkipVersion abc 2>&1 | Out-String
         $LASTEXITCODE | Should -Be 2
         $out | Should -BeLike '*sync: ERROR -SkipVersion*не є цілим числом*'
-    }
-
-
-    It 'команда кидає виняток усередині — код 1, повідомлення показано, не сирий стек' {
-        $r = Invoke-Kit @('probe', '-RepoRoot', $script:Repo, '-Throw')
-        $r.ExitCode | Should -Be 1
-        $r.Output | Should -BeLike '*PROBE-THROW*'
-    }
-
-    It 'невідомий власний параметр команди — зупинка, команда не виконана' {
-        $r = Invoke-Kit @('probe', '-RepoRoot', $script:Repo, '-Bogus', '1')
-        $r.ExitCode | Should -Not -Be 0
-        $r.Output | Should -Not -BeLikeExactly '*PROBE*'
-    }
-
-    It 'провал префлайту зупиняє до виклику команди' {
-        $broken = New-KitFakeRepo -Root (Join-Path $TestDrive 'broken')
-        Remove-Item -LiteralPath (Join-Path $broken 'Alpha_SMB/v8project.yaml')
-        $r = Invoke-Kit @('probe', '-RepoRoot', $broken)
-        $r.ExitCode | Should -Not -Be 0
-        $r.Output | Should -BeLike '*v8project.yaml*'
-        $r.Output | Should -Not -BeLikeExactly '*PROBE*'
-    }
-
-    It 'не git-репозиторій — зупинка' {
-        $dir = Join-Path $TestDrive 'plain'
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        $r = Invoke-Kit @('probe', '-RepoRoot', $dir)
-        $r.ExitCode | Should -Not -Be 0
-        $r.Output | Should -BeLike '*.git*'
     }
 
     It 'жодна команда не оголошує параметра, якого не вживає' {
@@ -163,16 +93,6 @@ Export-ModuleMember -Function Invoke-KitProbe
         }
         ($bad -join "`n") | Should -BeNullOrEmpty
     }
-
-    It 'параметр, якого команда не приймає, — помилка виклику з поясненням, код 2' {
-        $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'unsupported-param')
-        # probe не оголошує -Nope: специфікацію розбору диспетчер бере із сигнатури функції команди.
-        $r = Invoke-Kit @('probe', '-RepoRoot', $repo, '-Nope', 'x')
-        $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike '*probe*'
-        $r.Output | Should -BeLike '*-Nope*'
-        $r.Output | Should -Not -BeLikeExactly '*PROBE*'
-    }
 }
 
 Describe 'Copy-KitTools — повнота пісочниці' {
@@ -196,49 +116,6 @@ Describe 'Copy-KitTools — повнота пісочниці' {
         # і жодна штатна зупинка kit так не звучить.
         $out | Should -Not -Match 'Cannot find path|не вдалося знайти шлях|ItemNotFoundException|FileNotFoundException'
         $code | Should -Be 0 -Because "у справному репозиторії check має завершитись нулем; вивід:`n$out"
-    }
-}
-
-Describe 'Інваріант -Apply — прямий виклик диспетчера' {
-    # `pwsh -File` сам розщеплює -Ім'я:значення на два токени: `-Apply:false` доходить до скрипта як
-    # `-Apply` + `False`. Прийми диспетчер позиційний токен — `sync -Apply:false` застосував би
-    # замість прев'ю. Заглушка apply-probe лише в копії; sync із 2.0.38 виконує kit.exe: друкує, що отримала, — маркер доводить, чи її кликали.
-    BeforeAll {
-        Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
-        $script:ApplyKit = Copy-KitTools -Root (Join-Path $TestDrive 'apply-kit')
-        Set-Content -LiteralPath (Join-Path (Split-Path $script:ApplyKit) 'commands/apply-probe.psm1') -Encoding UTF8 -Value @'
-function Invoke-KitApplyProbe {
-    [CmdletBinding()]
-    param([Parameter(Mandatory)]$Context, [string]$Workspace, [string]$Source, [bool]$Apply)
-    [Console]::Out.WriteLine("APPLY-PROBE apply=$Apply ws=$Workspace src=$Source")
-}
-Export-ModuleMember -Function Invoke-KitApplyProbe
-'@
-        $script:ApplyRepo = New-KitFakeRepo -Root (Join-Path $TestDrive 'apply-repo')
-
-        function script:Invoke-ApplyKit {
-            param([string[]]$Arguments)
-            $errFile = Join-Path $TestDrive "apply-err-$([guid]::NewGuid()).txt"
-            $out = & pwsh -NoProfile -File $script:ApplyKit @Arguments 2>$errFile
-            [pscustomobject]@{
-                ExitCode = $LASTEXITCODE
-                Out      = (@($out | ForEach-Object { [string]$_ }) -join "`n")
-                Err      = @(Get-Content -LiteralPath $errFile -Encoding UTF8 -ErrorAction SilentlyContinue)
-            }
-        }
-    }
-
-    It 'apply-probe -Apply:false — код 2, stderr називає позиційний токен False, команда не запускалась' {
-        $r = Invoke-ApplyKit @('apply-probe', '-RepoRoot', $script:ApplyRepo, '-Apply:false')
-        $r.ExitCode | Should -Be 2 -Because ($r.Err -join "`n")
-        $r.Err[0] | Should -BeLike "apply-probe: ERROR *'False'*"
-        $r.Out | Should -Not -BeLike '*APPLY-PROBE*'
-    }
-
-    It 'позитивний двійник: apply-probe -Apply — заглушка отримала Apply = True, код 0' {
-        $r = Invoke-ApplyKit @('apply-probe', '-RepoRoot', $script:ApplyRepo, '-Apply')
-        $r.ExitCode | Should -Be 0 -Because ($r.Err -join "`n")
-        $r.Out | Should -BeLike '*APPLY-PROBE apply=True*'
     }
 }
 

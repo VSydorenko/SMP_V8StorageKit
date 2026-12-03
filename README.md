@@ -26,8 +26,7 @@ PR, закриття блоку; форк agent-kit 0.9.1, переписани�
     claude plugin marketplace add VSydorenko/SMP_V8StorageKit
     claude plugin install v8storagekit@smp-v8storagekit
 
-Потрібно: PowerShell 7+, git, платформа 1С гілки **8.3.27.x**, модуль powershell-yaml
-(`Install-Module powershell-yaml -Scope CurrentUser`), `gh` для PR у `task-finish`, плагін
+Потрібно: PowerShell 7+, git, платформа 1С гілки **8.3.27.x**, `gh` для PR у `task-finish`, плагін
 Unica 0.16 з раннером `v8-runner`, який вона постачає (нижчу версію Уніки й відсутній раннер
 `kit check` відхиляє як `error`). Для процесу розробки необов'язкові `gh` (`pr-gate`, скіл `track`)
 і Node 22 (сервер скіла `visual-companion`). Перевірити все одразу:
@@ -134,9 +133,9 @@ GitHub (`source` типу `url` з `ref`), тож `marketplace add <клон>` �
 ## Команди `kit`
 
 Один вхід `kit <команда> -RepoRoot <репозиторій-споживач>` — це `bin/kit.exe`; теку `bin/` плагіна сесія має в `PATH`.
-Спільні параметри — `-RepoRoot`, `-Workspace`, `-Source`, `-Apply`. Перенесені на Rust команди `kit.exe` виконує сам,
-решту передає PowerShell-диспетчеру `tools/kit.ps1` (механізм — ADR-0014; прямо його не кличуть). Команди — окремі
-модулі `tools/commands/*.psm1`.
+Спільні параметри — `-RepoRoot`, `-Workspace`, `-Source`, `-Apply`. Усі команди сховища `kit.exe` виконує сам (Rust);
+PowerShell-диспетчеру `tools/kit.ps1` (прямо його не кличуть; механізм — ADR-0014) лишилась одна команда процесу —
+`codex-audit` (`tools/commands/codex-audit.psm1`).
 
 | Команда | Що робить |
 |---|---|

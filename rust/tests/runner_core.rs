@@ -1,6 +1,6 @@
 // Тести модуля `runner` (ADR-0019): запуск на справжньому PE-фальшивому раннері (tests/support/fake_runner.rs,
 // ціль cargo `fake-runner`) — лапкування аргументів, конверт без перетлумачення, вивід без дедлоку, стеля
-// часу, підкоманди `runner-exec` і `tool-verdicts`. Справжній раннер і справжній реєстр машини не
+// часу, голе ім'я раннера. Справжній раннер і справжній реєстр машини не
 // використовуються: лише явні параметри.
 
 use kit::runner::{self, RunError};
@@ -335,16 +335,19 @@ fn bare_runner_name_runs_the_checked_file_not_the_path_one() {
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
+    // Раннер запускає `kit env` (вердикт версії); реєстру Уніки немає — рядок раннера від цього не залежить.
     let out = Command::new(KIT)
         .current_dir(&a.0)
         .env("PATH", std::env::join_paths(paths).unwrap())
-        .args(["runner-exec", "v8-runner.exe", ".", "--version"])
+        .args(["env", "-InstalledPluginsPath"])
+        .arg(a.0.join("немає-реєстру.json"))
+        .args(["-RunnerPath", "v8-runner.exe"])
         .output()
         .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        "v8-runner 1.1.1",
-        "{}",
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("Раннер v8-runner 1.1.1") && !stdout.contains("2.2.2"),
+        "{stdout}{}",
         String::from_utf8_lossy(&out.stderr)
     );
 }
@@ -371,92 +374,4 @@ fn version_is_parsed_from_the_version_line() {
             ),
         }
     }
-}
-
-/// runner-exec: аргументи (зокрема `--config`, `--version`) доходять дослівно, код — код раннера, потоки
-/// успадковані.
-#[test]
-fn runner_exec_passes_arguments_and_exit_code_through() {
-    let out = Command::new(KIT)
-        .args(["runner-exec", FAKE, ".", "echo"])
-        .args(TOKENS)
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0));
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let got: Vec<&str> = v["argv"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s.as_str().unwrap())
-        .collect();
-    assert_eq!(got, TOKENS);
-    let out = Command::new(KIT)
-        .args(["runner-exec", FAKE, ".", "code7"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(7));
-    // Власна помилка — `runner-exec: ERROR …` у stderr і код 1.
-    let out = Command::new(KIT)
-        .args(["runner-exec", "C:\\немає\\v8-runner.exe", "."])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).starts_with("runner-exec: ERROR Раннер не знайдено")
-    );
-}
-
-/// tool-verdicts: один JSON; код 0 і на вердикті error.
-#[test]
-fn tool_verdicts_prints_one_json() {
-    let tmp = TempDir::new("verdicts");
-    let install = tmp.0.join("unica");
-    std::fs::create_dir_all(&install).unwrap();
-    let registry = tmp.0.join("installed_plugins.json");
-    let body = serde_json::json!({"version": 2, "plugins": {"unica@unica": [{"scope": "user", "version": "0.16.0", "installPath": install}]}});
-    std::fs::write(&registry, body.to_string()).unwrap();
-    let runner_dir = tmp.0.join("r");
-    std::fs::create_dir_all(&runner_dir).unwrap();
-    let exe = runner_dir.join("v8-runner.exe");
-    std::fs::copy(FAKE, &exe).unwrap();
-    let out = Command::new(KIT)
-        .arg("tool-verdicts")
-        .arg("-InstalledPluginsPath")
-        .arg(&registry)
-        .arg("-RunnerPath")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["unica"]["Level"], "ok");
-    assert_eq!(v["unica"]["Message"], "Плагін unica 0.16.0.");
-    assert_eq!(v["unica"]["Installed"], true);
-    assert_eq!(v["runner"]["Level"], "ok");
-    assert_eq!(v["runner"]["Message"], "Раннер v8-runner 0.18.1.");
-    assert_eq!(v["runner"]["Version"], "0.18.1");
-    // Раннера немає — error, але код 0 і JSON.
-    let out = Command::new(KIT)
-        .arg("tool-verdicts")
-        .arg("-InstalledPluginsPath")
-        .arg(&registry)
-        .arg("-RunnerPath")
-        .arg(tmp.0.join("немає.exe"))
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0));
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["runner"]["Level"], "error");
-    // Помилка виклику — код 2.
-    let out = Command::new(KIT)
-        .args(["tool-verdicts", "--nope"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
 }

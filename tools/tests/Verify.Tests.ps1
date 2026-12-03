@@ -117,8 +117,8 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
             if ($Hooks.Count -gt 0) { $scenario.hooks = @($Hooks) }
             $script:Platform = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-platform") -Scenario $scenario -Version $Version
             Add-Content -LiteralPath (Join-Path $Repo '.git/info/exclude') -Value @('fake-platforms.json', 'fake-runner-journal.txt') -Encoding UTF8
-            foreach ($ws in @((Invoke-KitPreflight -RepoRoot $Repo).Workspaces)) {
-                Set-KitFakeRunnerPlatform -WorkspaceDir $ws.FullPath -V8Path $script:Platform.Path -Journal $script:Platform
+            foreach ($wsDir in @(Get-KitFakeWorkspaceDirs -Repo $Repo)) {
+                Set-KitFakeRunnerPlatform -WorkspaceDir $wsDir -V8Path $script:Platform.Path -Journal $script:Platform
             }
         }
         function script:Get-Ops { param([string]$Op) @(Get-KitFakePlatformCalls -Platform $script:Platform | Where-Object op -eq $Op) }
@@ -545,13 +545,12 @@ Describe 'kit verify — живе сховище: рівні → сховище 
         $stop = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $script:Repo -More @('-Workspace', 'SMP_BankExchange_SMB', '-Apply')
         $stop.ExitCode | Should -Not -Be 0 -Because $stop.Output
         $stop.Output | Should -BeLike '*бракує власника*' -Because $stop.Output
-        Import-Module (Resolve-Path "$PSScriptRoot/../lib/PathSafety.psm1").Path -Force
-        Import-Module (Resolve-Path "$PSScriptRoot/../lib/V8.psm1").Path -Force
+        . (Join-Path $PSScriptRoot 'fixtures/LiveInfobase.ps1')
         $agentWork = Join-Path $script:Repo 'SMP_BankExchange_SMB/build'
-        $null = New-ExtensionInfobase -Path (Join-Path $agentWork 'ib') -ExtensionName 'SMP_BankExchange_SMB' `
-            -StubPath (Resolve-Path "$PSScriptRoot/../assets/empty-extension").Path -MustBeUnder $agentWork -RepoRoot $script:Repo -OwnedRoot $agentWork -V8Path (Get-V8Path)
+        New-LiveExtensionInfobase -Path (Join-Path $agentWork 'ib') -ExtensionName 'SMP_BankExchange_SMB' `
+            -StubPath (Resolve-Path "$PSScriptRoot/../assets/empty-extension").Path
         Join-Path $agentWork 'ib/1Cv8.1CD' | Should -Exist
-        # verify виконує kit.exe, sync — диспетчер; маршрут обирає Invoke-KitCommand.
+        # verify і sync виконує kit.exe; маршрут обирає Invoke-KitCommand.
         function script:Run { param([string[]]$Arguments) Invoke-KitCommand -Kit $script:Kit -Command $Arguments[0] -Repo $script:Repo -More @($Arguments | Select-Object -Skip 1) }
         function script:Complete-Authors {
             param([string]$Output)
