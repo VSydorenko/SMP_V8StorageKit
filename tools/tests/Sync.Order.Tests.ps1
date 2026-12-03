@@ -6,7 +6,7 @@ Describe 'kit sync — порядок джерел клієнтського во
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         # Раннер і платформа — фальшиві процеси, не Mock: фальшивий v8-runner (-RunnerPath) віддає на platforms шлях
         # фальшивої платформи з fake-platforms.json у теці воркспейсу; платформа відповідає за сценарієм і пише журнал.
         $script:Runner = Get-KitFakeRunnerPath
@@ -43,14 +43,14 @@ Describe 'kit sync — порядок джерел клієнтського во
 
     It 'CONFIGURATION обробляється першим, хоча в маніфесті він другий; розширення — у маніфестному порядку' {
         $t = New-OrderRepo 'order'
-        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -RunnerPath $script:Runner
+        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $t.Repo
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>', 'ExtA', 'Доработки')
         Assert-OnlyReports $t.Platform
     }
 
     It '-Source з розширенням при CONFIGURATION під storage у воркспейсі — попередження, не зупинка' {
         $t = New-OrderRepo 'warn-ext'
-        $out = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -Source 'ExtA' -RunnerPath $script:Runner 6>&1 | Out-String
+        $out = (Invoke-KitSyncCli -Kit $script:Kit -Repo $t.Repo -Params @{ Source = 'ExtA' }).Output
         $out | Should -BeLike '*base*не синхронізовано*'
         Get-ReportOrder $t.Platform | Should -Be @('ExtA')
         Assert-OnlyReports $t.Platform
@@ -58,7 +58,7 @@ Describe 'kit sync — порядок джерел клієнтського во
 
     It 'повний прогін воркспейсу — попередження немає' {
         $t = New-OrderRepo 'no-warn'
-        $out = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -RunnerPath $script:Runner 6>&1 | Out-String
+        $out = (Invoke-KitSyncCli -Kit $script:Kit -Repo $t.Repo).Output
         $out | Should -Not -BeLike '*не синхронізовано*'
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>', 'ExtA', 'Доработки') -Because 'контроль: прогін справді дійшов до платформи'
         Assert-OnlyReports $t.Platform
@@ -66,7 +66,7 @@ Describe 'kit sync — порядок джерел клієнтського во
 
     It '-Source base — попередження немає' {
         $t = New-OrderRepo 'no-warn-base'
-        $out = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -Source 'base' -RunnerPath $script:Runner 6>&1 | Out-String
+        $out = (Invoke-KitSyncCli -Kit $script:Kit -Repo $t.Repo -Params @{ Source = 'base' }).Output
         $out | Should -Not -BeLike '*не синхронізовано*'
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>')
         Assert-OnlyReports $t.Platform
@@ -80,7 +80,7 @@ Describe 'kit sync — порядок джерел клієнтського во
         $t = New-OrderRepo 'disabled' -ManifestText ($lines -join "`n")
         $ctx = Invoke-KitPreflight -RepoRoot $t.Repo
         @($ctx.DisabledSources.Key) | Should -Be @('Нове')
-        $null = Invoke-KitSync -Context $ctx -RunnerPath $script:Runner
+        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $t.Repo
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>', 'ExtA', 'Доработки')
         Assert-OnlyReports $t.Platform
     }
@@ -91,7 +91,7 @@ Describe 'kit sync — порядок джерел клієнтського во
             @{ Name = 'ExtC';  Type = 'EXTENSION';     Path = 'cfe/ExtC/src' }
             @{ Name = 'base2'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }) }
         $t = New-OrderRepo 'two-ws' -Workspaces $ws -StorageKeys @('ExtA', 'base', 'Доработки', 'ExtC', 'base2')
-        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $t.Repo) -RunnerPath $script:Runner
+        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $t.Repo
         Get-ReportOrder $t.Platform | Should -Be @('<CONFIGURATION>', 'ExtA', 'Доработки', '<CONFIGURATION>', 'ExtC')
         Assert-OnlyReports $t.Platform
     }

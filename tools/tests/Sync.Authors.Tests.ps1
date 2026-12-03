@@ -1,6 +1,6 @@
 #Requires -Version 7
 Describe 'kit sync — автор на конкретну версію сховища (фальшива платформа)' {
-    # Invoke-KitSync викликається напряму, у цьому процесі (той самий прийом, що в Sync.Merge.Tests.ps1).
+    # kit sync виконує kit.exe підпроцесом (Invoke-KitSyncCli, див. Sync.Order.Tests.ps1).
     # Платформа і раннер — фальшиві процеси, не Mock: версії сховища — у сценарії фальшивої платформи, її виклики —
     # в журналі (Get-KitFakePlatformCalls), раннер — -RunnerPath (див. Sync.Order.Tests.ps1).
     BeforeAll {
@@ -10,13 +10,9 @@ Describe 'kit sync — автор на конкретну версію схов�
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         $script:Runner = Get-KitFakeRunnerPath
 
-        function script:New-KitTestContext {
-            param([Parameter(Mandatory)][string]$Repo)
-            Invoke-KitPreflight -RepoRoot $Repo
-        }
         # Версія сховища для сценарію фальшивої платформи; вивантаження версії порожнє (files = {}).
         function script:New-StorageVersion {
             param([int]$Version, [string]$User = 'gitbot', [string]$Comment = 'версія')
@@ -28,6 +24,9 @@ Describe 'kit sync — автор на конкретну версію схов�
             $storageDir = Join-Path $TestDrive "$Name-storage"; New-Item -ItemType Directory -Path $storageDir -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (@('storages:', "  Alpha_SMB: '$storageDir'") -join "`n")
             Set-Content -LiteralPath (Join-Path $repo 'AUTHORS') -Encoding UTF8 -Value $AuthorsLines
+            # Копія мусить лишитись чистою: справжнє злиття в main відмовляє на зміненому AUTHORS чи невідстежуваному файлі раннера.
+            git -C $repo add AUTHORS; git -C $repo commit -q -m 'AUTHORS' 2>&1 | Out-Null
+            Add-Content -LiteralPath (Join-Path $repo '.git/info/exclude') -Value 'fake-platforms.json' -Encoding UTF8
             $platform = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-platform") -Scenario @{ storages = @(@{ path = $storageDir; versions = $Versions }) }
             Set-KitFakeRunnerPlatform -WorkspaceDir (Join-Path $repo 'Alpha_SMB') -V8Path $platform.Path
             [pscustomobject]@{ Repo = $repo; Platform = $platform }
@@ -44,10 +43,10 @@ Describe 'kit sync — автор на конкретну версію схов�
             (New-StorageVersion -Version 1 -User 'Робоча база'),
             (New-StorageVersion -Version 2 -User 'Робоча база'),
             (New-StorageVersion -Version 3 -User 'Робоча база'))
-        # Виняток — у змінну, Write-Host — через 6>&1 (той самий прийом, що в Sync.Order.Tests.ps1).
-        $script:SyncError = $null
-        $text = & { try { Invoke-KitSync -Context (New-KitTestContext -Repo $t.Repo) -RunnerPath $script:Runner } catch { $script:SyncError = $_.Exception.Message } } 6>&1 | Out-String
-        $script:SyncError | Should -BeLike '*невідомих авторів*'
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $t.Repo
+        $text = $r.Output
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -BeLike '*sync: ERROR*невідомих авторів*'
         $text | Should -BeLike '*Невідомі автори*'
         $text | Should -BeLike '*Alpha_SMB#1=*'
         $text | Should -BeLike '*Alpha_SMB#3=*'
@@ -61,8 +60,8 @@ Describe 'kit sync — автор на конкретну версію схов�
             (New-StorageVersion -Version 1 -User 'Робоча база' -Comment 'перша'),
             (New-StorageVersion -Version 2 -User 'Робоча база' -Comment 'друга'),
             (New-StorageVersion -Version 3 -User 'Робоча база' -Comment 'третя'))
-        $script:SyncError = $null
-        $text = & { try { Invoke-KitSync -Context (New-KitTestContext -Repo $t.Repo) -RunnerPath $script:Runner } catch { $script:SyncError = $_.Exception.Message } } 6>&1 | Out-String
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $t.Repo
+        $text = $r.Output
         $lines = @($text -split "`r?`n")
         $templates = @($lines | Where-Object { $_ -match "^\s+.+?=Ім'я <пошта>\s*$" })
         # Порядок — той, який споживає Complete-Authors (Sync.Storage.Tests.ps1): спершу логін, далі версії.
@@ -82,8 +81,7 @@ Describe 'kit sync — автор на конкретну версію схов�
             (New-StorageVersion -Version 1 -User 'Робоча база'),
             (New-StorageVersion -Version 2 -User 'Робоча база'))
         $repo = $t.Repo
-        Mock -ModuleName sync Invoke-KitMainMerge { $true }
-        $r = Invoke-KitSync -Context (New-KitTestContext -Repo $repo) -Apply $true -RunnerPath $script:Runner
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
         $r.ExitCode | Should -Be 0
         $shas = @(git -C $repo log --reverse --format='%H' storage/Alpha_SMB)
         $shas.Count | Should -Be 2

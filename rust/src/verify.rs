@@ -88,7 +88,7 @@ fn runner_failure_text(env: &runner::Envelope) -> String {
 }
 
 /// `Get-KitAgentPlatform`: платформа, яку раннер вибрав для воркспейсу (`data.selected.designer.path`).
-fn agent_platform(runner_path: &Path, dir: &Path) -> Result<PathBuf, String> {
+pub(crate) fn agent_platform(runner_path: &Path, dir: &Path) -> Result<PathBuf, String> {
     let env = runner::run(runner_path, dir, &[OsStr::new("platforms")], None)
         .map_err(|e| e.to_string())?;
     if !env.ok {
@@ -115,7 +115,7 @@ fn agent_platform(runner_path: &Path, dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// `Invoke-KitAgentRelease`: відпускає базу агента; `released:false` — норма.
-fn agent_release(runner_path: &Path, dir: &Path) -> Result<(), String> {
+pub(crate) fn agent_release(runner_path: &Path, dir: &Path) -> Result<(), String> {
     let env = runner::run(
         runner_path,
         dir,
@@ -140,7 +140,7 @@ fn agent_release(runner_path: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// `Get-KitRunnerPath`: раннер із встановленої Уніки.
-fn installed_runner(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn installed_runner(root: &Path) -> Result<PathBuf, String> {
     let registry = unica::default_registry()
         .ok_or_else(|| "Раннер не знайдено: домашню теку не визначено.".to_string())?;
     runner::installed_runner(&registry, Some(root))
@@ -148,7 +148,7 @@ fn installed_runner(root: &Path) -> Result<PathBuf, String> {
 
 /// `Get-KitSourceInfobase`: база, у якій виконуються платформні операції джерела, — база агента воркспейсу.
 /// Запобіжник «це не дев-база людини» несе `config::agent_base`; фолбеку на порожню ІБ немає навмисно.
-fn source_infobase<'a>(
+pub(crate) fn source_infobase<'a>(
     ctx: &'a Context,
     src: &Source,
 ) -> Result<(&'a Workspace, AgentBase), String> {
@@ -505,7 +505,7 @@ fn verify_one(
         let last = vv.newer.last().copied().unwrap_or_default();
         let message = format!("verify: звірочний коміт {branch} → {reference} (версія {last})");
         // Конфлікт звірочного коміту одного джерела не скасовує verify решти.
-        match merge_branch_into(root, &branch, reference, &message) {
+        match merge_branch_into(root, &branch, reference, &message, false) {
             Ok(m) => say(&format!(
                 "  Звірочний коміт: {} ({}) {}",
                 m.outcome.as_str(),

@@ -95,7 +95,7 @@ Describe 'skills/*/SKILL.md — правила, які легко порушит
         # Скіл, що кличе неіснуючу команду, — дефект, який користувач побачить лише на «Unknown command» у живій сесії.
         $commandsDir = (Resolve-Path "$PSScriptRoot/../commands").Path
         # Команди, перенесені на Rust, модуля .psm1 не мають: їх виконує kit.exe (rust/src/main.rs, print_help).
-        $known = @(Get-ChildItem -LiteralPath $commandsDir -Filter '*.psm1' -File | ForEach-Object BaseName) + @(Get-ChildItem -LiteralPath (Join-Path $commandsDir '../../bin') -Filter '*.ps1' -File | ForEach-Object BaseName) + @('check', 'session-check', 'session-board', 'adopt', 'install-hooks', 'supply-marker', 'verify', 'dump')
+        $known = @(Get-ChildItem -LiteralPath $commandsDir -Filter '*.psm1' -File | ForEach-Object BaseName) + @(Get-ChildItem -LiteralPath (Join-Path $commandsDir '../../bin') -Filter '*.ps1' -File | ForEach-Object BaseName) + @('check', 'session-check', 'session-board', 'adopt', 'install-hooks', 'supply-marker', 'verify', 'dump', 'sync')
         $known.Count | Should -BeGreaterThan 5 -Because 'контроль: перелік команд не порожній'
         $templatesDir = (Resolve-Path "$PSScriptRoot/../../templates").Path
         $files = @($script:SkillDocs | ForEach-Object { [pscustomobject]@{ Rel = "skills/$($_.Rel)"; Text = $_.Text } }) +

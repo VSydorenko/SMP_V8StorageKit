@@ -1,18 +1,17 @@
 #Requires -Version 7
 Describe 'kit sync/verify — платформу для бази агента обирає раннер, перед платформою agent release (Unica 0.16; фальшива платформа)' {
-    # Обидві команди викликаються в цьому процесі; платформа й раннер — фальшиві процеси, не Mock (див. Sync.Order.Tests.ps1):
+    # Обидві команди виконує kit.exe підпроцесом; платформа й раннер — фальшиві процеси (див. Sync.Order.Tests.ps1):
     # -RunnerPath веде у фальшивий раннер, той віддає на platforms шлях фальшивої платформи й дописує свої виклики (agent,
     # platforms) у журнал цієї платформи — тож порядок «платформа раннера, agent release, звіт, оновлення/вивантаження»
     # видно в одному Get-KitFakePlatformCalls. Платформа, яку не дав раннер, у цей журнал не потрапила б: збіг очікуваних
     # викликів із журналом і є доказ, що кожен виклик пішов на платформу раннера, а не на знайдену через Get-V8Path.
-    # Мок лишився лише для Get-KitRunnerPath у двох тестах «раннера немає» (причина — біля тестів).
+    # «Раннера немає» — реєстр плагінів у порожній домашній теці (USERPROFILE підпроцесу), без Mock.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         # verify виконує kit.exe (#240): чорна скринька, платформа й раннер — фальшиві процеси.
         function script:Invoke-Verify { param([string]$Repo, [string[]]$More = @()) Invoke-KitCommand -Kit $script:Kit -Command 'verify' -Repo $Repo -More $More }
@@ -59,14 +58,10 @@ Describe 'kit sync/verify — платформу для бази агента о
         function script:Get-Ops { param([string]$Op) @(Get-KitFakePlatformCalls -Platform $script:Platform | Where-Object op -eq $Op) }
     }
 
-    BeforeEach {
-        # Внутрішній Mock (не межа платформи): злиття в main не потрібне цим тестам.
-        Mock -ModuleName sync Invoke-KitMainMerge { $true }
-    }
 
     It 'sync -Apply: звіт і кожен виклик платформи йдуть на платформу раннера' {
         $repo = New-MirroredPlatformRepo 'sync-apply'
-        $text = & { $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner } 6>&1 | Out-String
+        $text = (Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }).Output
         # Звіт + UpdateCfg + DumpConfigToFiles однієї версії: усі три — у журналі платформи раннера, інших викликів немає.
         (Get-Ops 'Report').Count | Should -Be 1
         (Get-Ops 'UpdateCfg').Count | Should -Be 1
@@ -77,52 +72,58 @@ Describe 'kit sync/verify — платформу для бази агента о
 
     It 'sync: порядок — платформа, agent release, звіт, лише потім платформні виклики (Apply)' {
         $repo = New-MirroredPlatformRepo 'sync-order'
-        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner 6>$null
+        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
         Get-OpOrder | Should -Be @('runner:platforms', 'runner:agent', 'Report', 'UpdateCfg', 'DumpConfigToFiles')
     }
 
     It 'sync без -Apply: прев''ю теж читає звіт через платформу — спершу платформа й release' {
         $repo = New-MirroredPlatformRepo 'sync-preview'
-        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -RunnerPath $script:Runner 6>$null
+        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
         Get-OpOrder | Should -Be @('runner:platforms', 'runner:agent', 'Report')
     }
 
     It 'sync: платформа визначається раз на воркспейс, release — перед звітом кожного джерела' {
         $repo = New-PlatformRepo 'sync-cache' (New-KitClientWorkspaces)
-        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -RunnerPath $script:Runner 6>$null
+        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
         # Клієнтський воркспейс: три джерела (base, ExtA, Доработки) на одному воркспейсі.
         Get-OpOrder | Should -Be @('runner:platforms', 'runner:agent', 'Report', 'runner:agent', 'Report', 'runner:agent', 'Report')
     }
 
     It 'sync: явний -RunnerPath доходить до раннера (раннер із ним викликано, з іншим шляхом — зупинка до платформи)' {
         $repo = New-MirroredPlatformRepo 'sync-runnerpath'
-        $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -RunnerPath $script:Runner 6>$null
+        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
         (Get-Ops 'runner:platforms').Count | Should -Be 1
         (Get-Ops 'runner:agent').Count | Should -Be 1
         # Контроль: шлях справді береться з параметра — неіснуючий раннер зупиняє sync до першого звернення до платформи.
         $repo2 = New-MirroredPlatformRepo 'sync-runnerpath-bad'
-        { Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo2) -RunnerPath (Join-Path $TestDrive 'no-such-runner.cmd') 6>$null } | Should -Throw
+        $bad = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo2 -Params @{ RunnerPath = (Join-Path $TestDrive 'no-such-runner.cmd') }
+        $bad.ExitCode | Should -Be 1
+        $bad.Output | Should -BeLike '*sync: ERROR*'
         @(Get-KitFakePlatformCalls -Platform $script:Platform) | Should -BeNullOrEmpty
     }
 
-    # Get-KitRunnerPath читає реєстр плагінів поточного користувача, де Уніка встановлена, а sync/verify параметра
-    # реєстру не мають — «раннера немає» без Mock не відтворити; мок лишено лише на цій межі, платформа тут фальшива.
-    It 'раннера немає: sync зупиняється до першого звернення до платформи, у тексті — пояснення з винятку' {
+    # Без -RunnerPath sync шукає раннер у реєстрі плагінів поточного користувача (USERPROFILE\.claude\plugins). Підпроцесу
+    # підставлено порожню домашню теку — реєстру в ній немає, Уніка «не встановлена».
+    It 'раннера немає: sync зупиняється до першого звернення до платформи, у тексті — пояснення, що Уніки немає' {
         $repo = New-MirroredPlatformRepo 'sync-no-runner'
-        Mock -ModuleName sync Get-KitRunnerPath { throw 'Раннер не знайдено: Unica не встановлена. ПОЯСНЕННЯ-ТЕСТ' }
-        $err = $null
-        try { $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true 6>$null } catch { $err = $_.Exception.Message }
-        $err | Should -BeLike '*Раннер не знайдено*ПОЯСНЕННЯ-ТЕСТ*'
+        $emptyHome = Join-Path $TestDrive 'empty-home'; New-Item -ItemType Directory -Path $emptyHome -Force | Out-Null
+        $savedHome = $env:USERPROFILE
+        try {
+            $env:USERPROFILE = $emptyHome
+            $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true; RunnerPath = $null }
+        } finally { $env:USERPROFILE = $savedHome }
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -BeLike '*sync: ERROR*Раннер не знайдено*Unica не встановлена*'
         @(Get-KitFakePlatformCalls -Platform $script:Platform) | Should -BeNullOrEmpty -Because 'ні раннер, ні платформа не кликались'
     }
 
     It 'порядок зупинок: бази агента немає — зупинка з рецептом provision, а не «Раннер не знайдено» (раннер резолвиться після аудиту бази)' {
         $repo = New-PlatformRepo 'sync-no-base-first' -NoAgentBase -Versions @(New-StorageVersion 7)
-        $err = $null
         # Раннер, якого не існує: якби команда зверталась до нього до аудиту бази, у тексті була б помилка раннера.
-        try { $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath (Join-Path $TestDrive 'no-such-runner.cmd') 6>$null } catch { $err = $_.Exception.Message }
-        $err | Should -BeLike '*v8storagekit:infobase-agent*'
-        $err | Should -Not -BeLike '*не JSON*'
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true; RunnerPath = (Join-Path $TestDrive 'no-such-runner.cmd') }
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -BeLike '*sync: ERROR*v8storagekit:infobase-agent*'
+        $r.Output | Should -Not -BeLike '*не JSON*'
         @(Get-KitFakePlatformCalls -Platform $script:Platform) | Should -BeNullOrEmpty
     }
 
@@ -132,9 +133,9 @@ Describe 'kit sync/verify — платформу для бази агента о
         foreach ($ws in @((Invoke-KitPreflight -RepoRoot $repo).Workspaces)) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures/runner/platforms-no-infobase.json') -Destination (Join-Path $ws.FullPath 'fake-platforms.json') -Force
         }
-        $err = $null
-        try { $null = Invoke-KitSync -Context (Invoke-KitPreflight -RepoRoot $repo) -Apply $true -RunnerPath $script:Runner 6>$null } catch { $err = $_.Exception.Message }
-        $err | Should -BeLike '*no infobase is selected*'
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -BeLike '*sync: ERROR*no infobase is selected*'
         Get-OpOrder | Should -Be @('runner:platforms') -Because 'ні release, ні звіт, ні оновлення бази'
     }
 

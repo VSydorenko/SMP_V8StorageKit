@@ -265,7 +265,7 @@ function Get-KitPendingVersions {
         максимуму звіту, і порожній звіт при непорожньому дзеркалі — обидва зупинка, розбір за людиною.
 
         -FromVersion/-FromLatest — З ЯКОЇ версії почати (незалежно від -MaxVersions —
-        скільки). Сюди вони приходять лише при LastVersion = $null — це перевіряє sync.psm1
+        скільки). Сюди вони приходять лише при LastVersion = $null — це перевіряє rust/src/sync.rs
         раніше й дешевше. -FromVersion N лишає версії >= N (ВКЛЮЧНО); -FromLatest — рівно
         найновішу версію звіту. Приклад: -FromVersion 5 -MaxVersions 2 = версії 5 і 6.
 
@@ -444,7 +444,7 @@ function New-KitStorageWorktree {
 function Remove-KitStorageWorktree {
     <#
     .SYNOPSIS
-        Прибирання worktree гілки дзеркала — cleanup-крок, який sync.psm1 викликає з finally
+        Прибирання worktree гілки дзеркала — cleanup-крок, який rust/src/sync.rs викликає з finally
         навколо всього циклу реплею.
     .DESCRIPTION
         Навмисно без throw: у PowerShell виняток, кинутий у finally, заміняє собою той, що вже

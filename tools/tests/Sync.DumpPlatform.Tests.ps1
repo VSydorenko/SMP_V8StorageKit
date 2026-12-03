@@ -1,31 +1,21 @@
 #Requires -Version 7
 Describe 'kit sync — версія, яку основна платформа не вивантажує: зупинка, -DumpPlatform/-ForVersion, -SkipVersion (фальшива платформа)' {
-    # Invoke-KitSync викликається в цьому процесі; платформи й раннер — фальшиві процеси, не Mock (див. Sync.Order.Tests.ps1):
-    # основна платформа воркспейсу (її віддає фальшивий раннер) і друга платформа (-DumpPlatform) — окремі копії фальшивої
-    # платформи зі своїми сценарієм і журналом; сховище base має версії 34, 35 (і 36) у сценарії обох. «Установлені
-    # платформи» (Get-KitInstalledPlatforms/Get-V8Path шукають їх у коренях x64/x86) — це корені цих копій: тест підміняє
-    # лише корені пошуку в модулі V8 (DefaultPlatformRoots), код пошуку справжній. Збій вивантаження — `failures` сценарію.
-    # Лишились Mock: шпигуни над справжніми функціями Get-V8Path (кидає без -Version — основну платформу має давати
-    # раннер) і Get-KitInstalledPlatforms в одному тесті — бо «функцію не кликали» у фальшивої платформи не видно; і єдиний
-    # Mock Get-KitInstalledPlatforms { throw } для «перелік платформ недоступний» (збій пошуку не відтворити коренями).
+    # kit sync виконує kit.exe підпроцесом (Invoke-KitSyncCli); платформи й раннер — фальшиві процеси: основна платформа
+    # воркспейсу (її віддає фальшивий раннер) і друга платформа (-DumpPlatform) — окремі копії фальшивої платформи зі своїми
+    # сценарієм і журналом; сховище base має версії 34, 35 (і 36) у сценарії обох. «Установлені платформи» шукаються в
+    # коренях, які тест передає явними параметрами -PlatformRoot (x64) і -PlatformRootX86 — це корені цих копій; код пошуку
+    # справжній. Збій вивантаження — `failures` сценарію. Mock немає. Шпигуни «Get-V8Path/перелік платформ не кликались»
+    # замінено: основна платформа — від раннера (приманка в корені x64 лишається без викликів), обрана платформа не
+    # кликається без -Apply (її журнал порожній); збій переліку платформ у тексті зупинки — Rust unit-тест форматера зупинки.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $libDir = (Resolve-Path "$PSScriptRoot/../lib").Path
         $order = Get-Content -LiteralPath (Join-Path $libDir 'module-order.txt') -Encoding UTF8 |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }
         foreach ($name in $order) { Import-Module (Join-Path $libDir "$name.psm1") -Force }
-        Import-Module (Resolve-Path "$PSScriptRoot/../commands/sync.psm1").Path -Force
+        $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         $script:Runner = Get-KitFakeRunnerPath
-        $script:OrigRoots = & (Get-Module V8) { $script:DefaultPlatformRoots }
 
-        function script:New-KitTestContext {
-            param([Parameter(Mandatory)][string]$Repo)
-            Invoke-KitPreflight -RepoRoot $Repo
-        }
-        function script:Set-PlatformRoots {
-            param($Roots)
-            & (Get-Module V8) { param($r) $script:DefaultPlatformRoots = $r } $Roots
-        }
         # Версія сховища для сценарію (число або вже готова таблиця — для іншого автора).
         function script:New-StorageVersion {
             param($Spec)
@@ -37,7 +27,7 @@ Describe 'kit sync — версія, яку основна платформа н
         }
         # Основна конфігурація під сховищем, дзеркало вже на v33. Платформи: основна 8.3.27.1644 (x64, її дає раннер),
         # 8.3.25.1445 x64 (друга, для -DumpPlatform) і 8.3.25.1445 x86; -OnlyMain — лише основна. $Failure — запис
-        # failures основної платформи. Платформи — в $script:Main, $script:Alt, $script:X86.
+        # failures основної платформи. Платформи — в $script:Main, $script:Alt, $script:X86; корені пошуку — в $script:Roots.
         function script:New-DumpRepo {
             param([string]$Name, [object[]]$Versions = @(34, 35), [System.Collections.IDictionary]$Failure, [switch]$OnlyMain)
             $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(@{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }) } }
@@ -49,23 +39,24 @@ Describe 'kit sync — версія, яку основна платформа н
             $mainScenario = @{ storages = $storages }
             if ($Failure) { $mainScenario.failures = @($Failure) }
             $script:Main = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-pf64") -Version '8.3.27.1644' -Scenario $mainScenario
-            $roots = [ordered]@{ x64 = $script:Main.PlatformRoot; x86 = (Join-Path $TestDrive "$Name-pf86\1cv8") }
+            $script:Roots = @{ PlatformRoot = $script:Main.PlatformRoot; PlatformRootX86 = (Join-Path $TestDrive "$Name-pf86\1cv8") }
             if (-not $OnlyMain) {
                 $script:Alt = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-pf64") -Version '8.3.25.1445' -Scenario @{ storages = $storages }
                 $script:X86 = New-KitFakePlatform -Root (Join-Path $TestDrive "$Name-pf86") -Version '8.3.25.1445' -Scenario @{ storages = $storages }
             }
-            Set-PlatformRoots $roots
             # Файл відповіді раннера лежить у воркспейсі всередині репозиторію: без виключення копія брудна.
             Add-Content -LiteralPath (Join-Path $repo '.git/info/exclude') -Value 'fake-platforms.json', 'fake-runner-journal.txt' -Encoding UTF8
             foreach ($w in @((Invoke-KitPreflight -RepoRoot $repo).Workspaces)) { Set-KitFakeRunnerPlatform -WorkspaceDir $w.FullPath -V8Path $script:Main.Path -Journal $script:Main }
             $repo
         }
-        # Звичайний запуск: виняток — у $script:SyncError, Write-Host — у поверненому тексті.
+        # Звичайний запуск: текст зупинки (stderr) — у $script:SyncError, stdout — у поверненому тексті, результат — в $script:SyncResult.
         function script:Invoke-DumpSync {
             param([string]$Repo, [hashtable]$Params = @{})
-            $script:SyncError = $null
-            $script:SyncResult = $null
-            & { try { $script:SyncResult = Invoke-KitSync -Context (New-KitTestContext -Repo $Repo) -RunnerPath $script:Runner @Params } catch { $script:SyncError = $_.Exception.Message } } 6>&1 | Out-String
+            $p = @{} + $script:Roots; foreach ($k in $Params.Keys) { $p[$k] = $Params[$k] }
+            $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $Repo -Params $p -Separate
+            $script:SyncResult = $r
+            $script:SyncError = if ($r.ExitCode -ne 0) { $r.Err } else { $null }
+            $r.Out
         }
         function script:Get-Trailer {
             param([string]$Repo, [string]$Sha, [string]$Key)
@@ -88,25 +79,11 @@ Describe 'kit sync — версія, яку основна платформа н
         }
     }
 
-    AfterAll {
-        Set-PlatformRoots $script:OrigRoots
-    }
-
-    BeforeEach {
-        # Основну платформу воркспейсу дає раннер, а не Get-V8Path; Get-V8Path лишився лише для шляху ІНШОЇ платформи
-        # (-Version). Шпигун без -Version кидає: виклик «основної» через нього — регресія. З -Version — справжня функція.
-        Mock -ModuleName sync Get-V8Path {
-            param($Version)
-            if (-not $Version) { throw 'Get-V8Path без -Version: основну платформу має давати раннер' }
-            & (Get-Command Get-V8Path -Module V8) -Version $Version
-        }
-        # Внутрішній Mock (не межа платформи): злиття в main не потрібне цим тестам.
-        Mock -ModuleName sync Invoke-KitMainMerge { $true }
-    }
-
     It 'зупинка: основна платформа не вивантажила v34 — текст із платформою, переліком і двома виходами, дзеркало на v33, worktree прибрано' {
         $repo = New-DumpRepo 'stop41' -Failure @{ op = 'DumpConfigToFiles'; version = 34; out = 'ПЛАТФОРМА-ВІДПОВІДЬ' }
         $null = Invoke-DumpSync -Repo $repo -Params @{ Source = 'base'; Apply = $true }
+        $script:SyncResult.ExitCode | Should -Be 1
+        $script:SyncError | Should -BeLike '*sync: ERROR*'
         $script:SyncError | Should -BeLike '*34*не вивантажує*'
         $script:SyncError | Should -BeLike '*основна платформа 8.3.27.1644 не вивантажує*'
         $script:SyncError | Should -BeLike '*ПЛАТФОРМА-ВІДПОВІДЬ*'
@@ -163,17 +140,9 @@ Describe 'kit sync — версія, яку основна платформа н
         Get-Trailer -Repo $repo -Sha 'storage/base' -Key 'Storage-Skipped' | Should -Be '34'
     }
 
-    It 'зупинка, коли перелік платформ недоступний — відповідь платформи й вихід -SkipVersion все одно в тексті' {
-        $repo = New-DumpRepo 'stop41-nolist' -Failure @{ op = 'DumpConfigToFiles'; version = 34; out = 'ПЛАТФОРМА-ВІДПОВІДЬ' }
-        # Збій переліку не відтворити зміною коренів пошуку (Get-KitInstalledPlatforms ковтає помилки кореня) — Mock лишено лише тут.
-        Mock -ModuleName sync Get-KitInstalledPlatforms { throw 'ПЕРЕЛІК-ЗЛАМАНО' }
-        $null = Invoke-DumpSync -Repo $repo -Params @{ Source = 'base'; Apply = $true }
-        $script:SyncError | Should -BeLike '*не вивантажує*'
-        $script:SyncError | Should -BeLike '*ПЛАТФОРМА-ВІДПОВІДЬ*'
-        $script:SyncError | Should -BeLike '*(перелік платформ недоступний: ПЕРЕЛІК-ЗЛАМАНО)*'
-        $script:SyncError | Should -BeLike '*-SkipVersion 34*'
-        $script:SyncError | Should -Not -BeLike '*Інших платформ в оточенні немає*'
-    }
+    # Збій переліку платформ у тексті зупинки (відповідь платформи й вихід -SkipVersion лишаються, «Інших платформ немає»
+    # не друкується) чорною скринькою не відтворити: пошук платформ ковтає помилки коренів. Перевіряє Rust unit-тест
+    # форматера зупинки дампу (rust/src/sync.rs, фаза 2).
 
     It '-SkipVersion 34: пропущена версія не потребує автора — невідомий автор v34 не зупиняє, коміт v35 є' {
         $repo = New-DumpRepo 'skip-unattributed' -Versions @(@{ version = 34; user = 'stranger' }, 35)
@@ -199,7 +168,6 @@ Describe 'kit sync — версія, яку основна платформа н
         Get-Trailer -Repo $repo -Sha $shas[1] -Key 'Storage-Dump-Platform' | Should -Be '8.3.25.1445'
         Get-Trailer -Repo $repo -Sha $shas[2] -Key 'Storage-Dump-Platform' | Should -BeNullOrEmpty
         (git -C $repo log -1 --format=%B $shas[1]) -join "`n" | Should -BeLike '*вивантажено платформою 8.3.25.1445 за рішенням людини; основна платформа — 8.3.27.1644*'
-        $script:SyncResult.Synced[0].DumpedVia | Should -Be '8.3.25.1445'
     }
 
     It '-SkipVersion 34 -Apply: коміту v34 немає, v35 несе Storage-Skipped: 34, платформа для v34 не кликалась' {
@@ -212,8 +180,7 @@ Describe 'kit sync — версія, яку основна платформа н
         Get-Trailer -Repo $repo -Sha $shas[1] -Key 'Storage-Version' | Should -Be '35'
         Get-Trailer -Repo $repo -Sha $shas[1] -Key 'Storage-Skipped' | Should -Be '34'
         @(git -C $repo log --format=%B storage/base | Where-Object { $_ -match '^Storage-Version: 34$' }).Count | Should -Be 0
-        @($script:SyncResult.Synced[0].Skipped) | Should -Be @(34)
-        $script:SyncResult.Synced[0].DumpedVia | Should -BeNullOrEmpty
+        Get-Trailer -Repo $repo -Sha $shas[1] -Key 'Storage-Dump-Platform' | Should -BeNullOrEmpty
     }
 
     It '-SkipVersion 35 (не перша неперенесена) — зупинка до будь-якої платформної дії' {
@@ -267,6 +234,7 @@ Describe 'kit sync — версія, яку основна платформа н
     ) {
         $repo = New-DumpRepo ('combo-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         $null = Invoke-DumpSync -Repo $repo -Params $Params
+        $script:SyncResult.ExitCode | Should -Be 1
         $script:SyncError | Should -BeLike $Like
         Get-PlatformOps $script:Main | Should -BeNullOrEmpty -Because 'ні звіт, ні оновлення'
         Get-PlatformOps $script:Alt | Should -BeNullOrEmpty
@@ -278,7 +246,7 @@ Describe 'kit sync — версія, яку основна платформа н
         Set-Content -LiteralPath (Join-Path $repo 'v8storagekit.local.yaml') -Encoding UTF8 -Value (@('storages:', "  Alpha_SMB: '$sd'") -join "`n")
         $script:Main = New-KitFakePlatform -Root (Join-Path $TestDrive 'ext-dump-pf64') -Version '8.3.27.1644' -Scenario @{ storages = @(@{ path = $sd; versions = @(New-StorageVersion 34) }) }
         $script:Alt = New-KitFakePlatform -Root (Join-Path $TestDrive 'ext-dump-pf64') -Version '8.3.25.1445' -Scenario @{ storages = @(@{ path = $sd; versions = @(New-StorageVersion 34) }) }
-        Set-PlatformRoots ([ordered]@{ x64 = $script:Main.PlatformRoot; x86 = (Join-Path $TestDrive 'ext-dump-pf86\1cv8') })
+        $script:Roots = @{ PlatformRoot = $script:Main.PlatformRoot; PlatformRootX86 = (Join-Path $TestDrive 'ext-dump-pf86\1cv8') }
         Add-Content -LiteralPath (Join-Path $repo '.git/info/exclude') -Value 'fake-platforms.json', 'fake-runner-journal.txt' -Encoding UTF8
         foreach ($w in @((Invoke-KitPreflight -RepoRoot $repo).Workspaces)) { Set-KitFakeRunnerPlatform -WorkspaceDir $w.FullPath -V8Path $script:Main.Path -Journal $script:Main }
         $null = Invoke-DumpSync -Repo $repo -Params @{ Source = 'Alpha_SMB'; Apply = $true; DumpPlatform = '8.3.25.1445'; ForVersion = 34 }
@@ -296,9 +264,9 @@ Describe 'kit sync — версія, яку основна платформа н
         @($lines | Where-Object { $_ -match 'v35 ' -and $_ -like '*платформою*' }).Count | Should -Be 0
         (Get-PlatformOps $script:Main | Where-Object op -eq 'Report').Count | Should -BeGreaterThan 0 -Because 'контроль: прогін дійшов до платформи'
         Assert-OnlyReports $script:Main
+        # Шлях обраної платформи потрібен лише з -Apply: у прев'ю вона не кликається (її журнал порожній); логіка «лише з -Apply» — Rust unit-тест.
         Get-PlatformOps $script:Alt | Should -BeNullOrEmpty
         (Get-KitFakePlatformCalls -Platform $script:Main | Where-Object op -eq 'runner:platforms').Count | Should -Be 1 -Because 'основна платформа — від раннера, один раз на воркспейс'
-        Should -Invoke -ModuleName sync Get-V8Path -Times 0 -Exactly -Scope It   # шлях обраної платформи потрібен лише з -Apply
     }
 
     It 'прев''ю -SkipVersion 34: v34 позначено «буде пропущено», платформа не кликається' {
@@ -322,18 +290,18 @@ Describe 'kit sync — версія, яку основна платформа н
         (Get-PlatformOps $script:Main | Where-Object op -eq 'DumpConfigToFiles').Count | Should -Be 1
     }
 
-    It 'щасливий шлях без нових параметрів: ні Get-V8Path, ні Get-KitInstalledPlatforms не кликаються' {
+    It 'щасливий шлях без нових параметрів: основна платформа — від раннера (приманка в корені x64 не кликається), обраної немає' {
         $repo = New-DumpRepo 'plain'
-        # Шпигун над справжньою функцією: у фальшивої платформи виклик пошуку платформ не видно.
-        Mock -ModuleName sync Get-KitInstalledPlatforms { & (Get-Command Get-KitInstalledPlatforms -Module V8) @PSBoundParameters }
-        $null = Invoke-DumpSync -Repo $repo -Params @{ Source = 'base'; Apply = $true }
+        # Приманка: платформа тієї версії, яку знайшов би пошук за типовим коренем x64 (8.3.27.1644), але не та, що в раннера.
+        $decoy = New-KitFakePlatform -Root (Join-Path $TestDrive 'plain-decoy') -Version '8.3.27.1644' -Scenario @{}
+        $null = Invoke-DumpSync -Repo $repo -Params @{ Source = 'base'; Apply = $true; PlatformRoot = $decoy.PlatformRoot }
         $script:SyncError | Should -BeNullOrEmpty
         Get-UpdatedVersions $script:Main | Should -Be @(34, 35)
         (Get-PlatformOps $script:Main | Where-Object op -eq 'DumpConfigToFiles').Count | Should -Be 2
         Get-PlatformOps $script:Alt | Should -BeNullOrEmpty
-        Should -Invoke -ModuleName sync Get-V8Path -Times 0 -Exactly -Scope It
-        Should -Invoke -ModuleName sync Get-KitInstalledPlatforms -Times 0 -Exactly -Scope It
-        $script:SyncResult.Synced[0].DumpedVia | Should -BeNullOrEmpty
-        @($script:SyncResult.Synced[0].Skipped).Count | Should -Be 0
+        Get-PlatformOps $decoy | Should -BeNullOrEmpty -Because 'основну платформу дає раннер, а не пошук за коренем'
+        $shas = @(git -C $repo log --reverse --format=%H storage/base)
+        Get-Trailer -Repo $repo -Sha $shas[-1] -Key 'Storage-Dump-Platform' | Should -BeNullOrEmpty
+        Get-Trailer -Repo $repo -Sha $shas[-1] -Key 'Storage-Skipped' | Should -BeNullOrEmpty
     }
 }

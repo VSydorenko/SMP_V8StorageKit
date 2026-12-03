@@ -81,25 +81,20 @@ Export-ModuleMember -Function Invoke-KitProbe
         $r.Output | Should -Not -BeLikeExactly '*PROBE*'
     }
 
-    It 'sync: -ForVersion і -SkipVersion оголошені як [Nullable[int]], а не [switch] — тому диспетчер вимагає в них значення' {
-        # Текст «потребує значення» диспетчер видає й для НЕвідомого параметра, тож сам він
-        # нічого не доводить — доводить оголошений тип у справжній команді.
-        $kitDir = Split-Path $script:Kit -Parent
-        $out = & pwsh -NoProfile -Command ('Import-Module "{0}" -Force; $p = (Get-Command Invoke-KitSync).Parameters; "ForVersion=$($p[''ForVersion''].ParameterType.FullName)"; "SkipVersion=$($p[''SkipVersion''].ParameterType.FullName)"' -f (Join-Path $kitDir 'commands/sync.psm1')) 2>&1 | Out-String
-        $out | Should -Match 'ForVersion=System\.Nullable`1\[\[System\.Int32'
-        $out | Should -Match 'SkipVersion=System\.Nullable`1\[\[System\.Int32'
-        $r = Invoke-Kit @('sync', '-RepoRoot', $script:Repo, '-ForVersion')
-        $r.ExitCode | Should -Be 2
-        $r.Output | Should -BeLike '*-ForVersion потребує значення*'
+    It 'sync: -ForVersion і -SkipVersion — числові параметри kit.exe, а не прапорці: без значення код 2' {
+        # sync виконує kit.exe (2.0.35): тип параметра доводить поведінка справжньої команди, а не оголошення
+        # в Invoke-KitSync. Прапорець не вимагав би значення, а значення-не-число пройшло б тихо.
+        $exe = Get-KitExe -Kit $script:Kit
+        $out = & $exe sync -RepoRoot $script:Repo -ForVersion 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 2
+        $out | Should -BeLike '*-ForVersion потребує значення*'
     }
 
-    It 'sync -SkipVersion abc — помилка конверсії саме в Int32 (параметр існує), код 2, не тиха конверсія' {
-        $r = Invoke-Kit @('sync', '-RepoRoot', $script:Repo, '-SkipVersion', 'abc')
-        $r.ExitCode | Should -Be 2
-        # Без англійського речення (локаль PowerShell): ім'я параметра й назва типу Int32 є в
-        # будь-якій локалізації, а для невідомого параметра назви типу в тексті немає.
-        $r.Output | Should -BeLike '*SkipVersion*'
-        $r.Output | Should -BeLike '*System.Int32*'
+    It 'sync -SkipVersion abc — помилка перетворення в ціле число, код 2, не тиха конверсія' {
+        $exe = Get-KitExe -Kit $script:Kit
+        $out = & $exe sync -RepoRoot $script:Repo -SkipVersion abc 2>&1 | Out-String
+        $LASTEXITCODE | Should -Be 2
+        $out | Should -BeLike '*sync: ERROR -SkipVersion*не є цілим числом*'
     }
 
 
@@ -207,17 +202,17 @@ Describe 'Copy-KitTools — повнота пісочниці' {
 Describe 'Інваріант -Apply — прямий виклик диспетчера' {
     # `pwsh -File` сам розщеплює -Ім'я:значення на два токени: `-Apply:false` доходить до скрипта як
     # `-Apply` + `False`. Прийми диспетчер позиційний токен — `sync -Apply:false` застосував би
-    # замість прев'ю. Заглушка sync лише в копії: друкує, що отримала, — маркер доводить, чи її кликали.
+    # замість прев'ю. Заглушка apply-probe лише в копії; sync із 2.0.35 виконує kit.exe: друкує, що отримала, — маркер доводить, чи її кликали.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:ApplyKit = Copy-KitTools -Root (Join-Path $TestDrive 'apply-kit')
-        Set-Content -LiteralPath (Join-Path (Split-Path $script:ApplyKit) 'commands/sync.psm1') -Encoding UTF8 -Value @'
-function Invoke-KitSync {
+        Set-Content -LiteralPath (Join-Path (Split-Path $script:ApplyKit) 'commands/apply-probe.psm1') -Encoding UTF8 -Value @'
+function Invoke-KitApplyProbe {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Context, [string]$Workspace, [string]$Source, [bool]$Apply)
-    [Console]::Out.WriteLine("SYNC-STUB apply=$Apply ws=$Workspace src=$Source")
+    [Console]::Out.WriteLine("APPLY-PROBE apply=$Apply ws=$Workspace src=$Source")
 }
-Export-ModuleMember -Function Invoke-KitSync
+Export-ModuleMember -Function Invoke-KitApplyProbe
 '@
         $script:ApplyRepo = New-KitFakeRepo -Root (Join-Path $TestDrive 'apply-repo')
 
@@ -233,17 +228,17 @@ Export-ModuleMember -Function Invoke-KitSync
         }
     }
 
-    It 'sync -Apply:false — код 2, stderr називає позиційний токен False, команда не запускалась' {
-        $r = Invoke-ApplyKit @('sync', '-RepoRoot', $script:ApplyRepo, '-Apply:false')
+    It 'apply-probe -Apply:false — код 2, stderr називає позиційний токен False, команда не запускалась' {
+        $r = Invoke-ApplyKit @('apply-probe', '-RepoRoot', $script:ApplyRepo, '-Apply:false')
         $r.ExitCode | Should -Be 2 -Because ($r.Err -join "`n")
-        $r.Err[0] | Should -BeLike "sync: ERROR *'False'*"
-        $r.Out | Should -Not -BeLike '*SYNC-STUB*'
+        $r.Err[0] | Should -BeLike "apply-probe: ERROR *'False'*"
+        $r.Out | Should -Not -BeLike '*APPLY-PROBE*'
     }
 
-    It 'позитивний двійник: sync -Apply — заглушка отримала Apply = True, код 0' {
-        $r = Invoke-ApplyKit @('sync', '-RepoRoot', $script:ApplyRepo, '-Apply')
+    It 'позитивний двійник: apply-probe -Apply — заглушка отримала Apply = True, код 0' {
+        $r = Invoke-ApplyKit @('apply-probe', '-RepoRoot', $script:ApplyRepo, '-Apply')
         $r.ExitCode | Should -Be 0 -Because ($r.Err -join "`n")
-        $r.Out | Should -BeLike '*SYNC-STUB apply=True*'
+        $r.Out | Should -BeLike '*APPLY-PROBE apply=True*'
     }
 }
 
@@ -268,8 +263,8 @@ Describe 'Контракт кодів — кожен код справжньою
             $errFile = Join-Path $TestDrive "codes-err-$([guid]::NewGuid()).txt"
             Push-Location $Cwd
             try {
-                # check і session-check виконує kit.exe сам, решту — диспетчер.
-                if ($Arguments[0] -in 'check', 'session-check') { $out = & (Get-KitExe -Kit $script:Kit) @Arguments 2>$errFile }
+                # check, session-check і sync виконує kit.exe сам, решту — диспетчер.
+                if ($Arguments[0] -in 'check', 'session-check', 'sync') { $out = & (Get-KitExe -Kit $script:Kit) @Arguments 2>$errFile }
                 else { $out = & pwsh -NoProfile -File $script:Kit @Arguments 2>$errFile }
                 $code = $LASTEXITCODE
             }

@@ -5,8 +5,8 @@ Describe 'kit sync — штатні зупинки до звернення до 
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
         function script:Invoke-Sync {
             param([string]$Repo, [string[]]$More = @())
-            $out = & pwsh -NoProfile -File $script:Kit sync -RepoRoot $Repo @More 2>&1 | Out-String
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
+            $r = Invoke-KitCommand -Kit $script:Kit -Command 'sync' -Repo $Repo -More (@($More) + @('-RunnerPath', (Get-KitFakeRunnerPath)))
+            $r
         }
     }
 

@@ -137,6 +137,14 @@ pub fn write_align_step(step: &AlignStep, next: &mut NextStep, say: &dyn Fn(&str
     );
 }
 
+/// `Write-KitStopLines`: рядки «ЗУПИНКА: …» з готових текстів (відмова push дзеркала) — останніми, після них `next:` немає.
+pub fn write_stop_lines(messages: &[String], next: &mut NextStep, say: &dyn Fn(&str)) {
+    for m in messages {
+        say(&format!("ЗУПИНКА: {m}"));
+        next.stopped = true;
+    }
+}
+
 /// `Write-KitAlignStops`: рядки «ЗУПИНКА: …» для кроків Blocked — останніми, після підсумку.
 pub fn write_align_stops(steps: &[AlignStep], next: &mut NextStep, say: &dyn Fn(&str)) {
     for s in steps.iter().filter(|s| s.op == AlignOp::Blocked) {

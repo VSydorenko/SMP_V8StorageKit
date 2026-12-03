@@ -385,8 +385,8 @@ function Invoke-KitCommand {
     if ($Command -in @('check', 'session-check') -and (@($More) -notcontains '-RunnerPath')) {
         $cmdArgs.Add('-RunnerPath'); $cmdArgs.Add((Join-Path $PSScriptRoot 'runner/v8-runner.cmd'))
     }
-    if ($Command -in @('check', 'session-check', 'adopt', 'install-hooks', 'supply-marker', 'verify', 'dump')) {
-        # check, session-check, adopt, install-hooks, supply-marker, verify і dump виконує сам kit.exe: диспетчер їх більше не отримує. Бінарник — із копії Copy-KitTools
+    if ($Command -in @('check', 'session-check', 'adopt', 'install-hooks', 'supply-marker', 'verify', 'dump', 'sync')) {
+        # check, session-check, adopt, install-hooks, supply-marker, verify, dump і sync виконує сам kit.exe: диспетчер їх більше не отримує. Бінарник — із копії Copy-KitTools
         # (bin/kit.exe поруч із tools/), ніколи не `kit` з PATH. Фальшивий pwsh.exe першим у PATH лишає маркер,
         # якщо команда усе ж запустить pwsh: тоді виклик падає, а не мовчки лишається на PowerShell.
         $exe = Get-KitExe -Kit $Kit
@@ -409,6 +409,42 @@ function Invoke-KitCommand {
     }
     $out = & pwsh -NoProfile -File $Kit @cmdArgs 2>&1 | Out-String
     [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $out }
+}
+
+function Invoke-KitSyncCli {
+    <#
+    .SYNOPSIS
+        kit sync підпроцесом (kit.exe, без PowerShell) на фальшивих платформі й раннері; параметри — хеш-таблицею.
+    .DESCRIPTION
+        -Params: ім'я → -Ім'я значення; $true — прапорець; $false і $null пропускаються. Фальшивий раннер
+        (-RunnerPath) додається завжди, якщо тест не передав свого: без нього sync пішов би до справжньої Уніки машини.
+        Без -Separate потоки злиті (Output), як у Invoke-KitCommand; з -Separate stdout (Out) і stderr (Err) окремо — для
+        перевірок «ЗУПИНКА — останній рядок stdout» поруч із текстом помилки. Робоча тека — поза репозиторієм
+        (файл stderr у копії зробив би її брудною).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Kit,
+        [Parameter(Mandatory)][string]$Repo,
+        [hashtable]$Params = @{},
+        [switch]$Separate
+    )
+    $p = @{} + $Params
+    if (-not $p.ContainsKey('RunnerPath')) { $p.RunnerPath = Get-KitFakeRunnerPath }
+    $tokens = [System.Collections.Generic.List[string]]::new()
+    foreach ($k in $p.Keys) {
+        $v = $p[$k]
+        if ($v -is [bool] -or $v -is [switch]) { if ([bool]$v) { $tokens.Add("-$k") } }
+        elseif ($null -ne $v) { $tokens.Add("-$k"); $tokens.Add([string]$v) }
+    }
+    if (-not $Separate) { return (Invoke-KitCommand -Kit $Kit -Command 'sync' -Repo $Repo -More $tokens.ToArray()) }
+    $work = Join-Path ([IO.Path]::GetTempPath()) "kit-sync-cli-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    try {
+        $r = Invoke-KitExeProcess -Kit $Kit -WorkDir $work -Command 'sync' -Arguments (@('-RepoRoot', $Repo) + $tokens.ToArray())
+    } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+    $out = ($r.Out -join "`n"); $err = ($r.Err -join "`n")
+    [pscustomobject]@{ ExitCode = $r.ExitCode; Out = $out; Err = $err; Output = ($out + "`n" + $err) }
 }
 
 function Invoke-KitExeProcess {
@@ -746,4 +782,4 @@ function Get-KitBashPath {
     throw "Git Bash не знайдено (git: $git) — тести обгорток bin/ потребують Git for Windows."
 }
 
-Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Invoke-KitExeProcess, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
+Export-ModuleMember -Function Initialize-KitFakePlatform, New-KitFakePlatform, Get-KitFakePlatformCalls, Get-KitFakeRunnerPath, Set-KitFakeRunnerPlatform, New-KitFakeUnicaRegistry, Set-KitFakeAgentBase, New-KitFakeRepo, New-KitFakeConfigurationXml, Add-KitFakeStorageCommit, Set-KitFakeBranchTree, Copy-KitTools, Invoke-KitCommand, Invoke-KitSyncCli, Invoke-KitExeProcess, Get-KitExe, Get-KitFakePwsh, New-KitClientWorkspaces, Get-KitBashPath
