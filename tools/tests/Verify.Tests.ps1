@@ -357,7 +357,7 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
             $old | Should -Not -Be $race
         }
         It 'next: — storage-ahead з -Apply: звірочний коміт виконано, next: — крок push, а не повтор verify' {
-            $repo = New-AlignVerifyRepo -Name 'al-next-apply' -Merge
+            $repo = New-AlignVerifyRepo -Name 'Al-Next-Apply' -Merge
             $mainBefore = (git -C $repo rev-parse main).Trim()
             Add-KitFakeStorageCommit -Repo $repo -Branch 'storage/Alpha_SMB' -RepoPath 'Alpha_SMB/cfe/src' `
                 -FileName 'Configuration.xml' -Content ($script:MockContent + '<!-- v2 -->') -Trailers @('Storage-Source: Alpha_SMB', 'Storage-Version: 2')
@@ -367,7 +367,7 @@ Describe 'kit verify — щасливий шлях і звірка (фальши
             (git -C $repo rev-parse main).Trim() | Should -Not -Be $mainBefore
             $r.ExitCode | Should -Be 4
             $lines = Get-Lines $r.Output
-            $lines[-1] | Should -BeLike 'next: unica.run {"workspace":"*/Alpha_SMB","op":"push","args":{"sourceSet":"Alpha_SMB","force":true},"dryRun":true}'
+            $lines[-1] | Should -BeExactly 'next: unica.run {"workspace":"al-next-apply/Alpha_SMB","op":"push","args":{"sourceSet":"Alpha_SMB","force":true},"dryRun":true}'
         }
         It 'next: — storage-ahead без -Apply: next — повтор verify -Apply' {
             $repo = New-AlignVerifyRepo -Name 'al-next-plain' -Merge
