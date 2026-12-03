@@ -42,7 +42,7 @@ Describe 'kit sync — реальне сховище (перший і повто
         $stop = Invoke-KitCommand -Kit $script:Kit -Command 'provision' -Repo $script:Repo -More @('-Workspace', 'SMP_BankExchange_SMB', '-Apply')
         $stop.ExitCode | Should -Not -Be 0 -Because $stop.Output
         $stop.Output | Should -BeLike '*бракує власника*' -Because $stop.Output
-        # Виклик production-хелпера, яким provision створює порожню файлову базу (ті самі -MustBeUnder/-RepoRoot/-OwnedRoot, що в provision.psm1,
+        # Виклик production-хелпера, яким provision створює порожню файлову базу (ті самі -MustBeUnder/-RepoRoot/-OwnedRoot, що в rust/src/provision.rs,
         # тож guard Assert-SafeWorkPath проходить як у житті), без відтворення його логіки.
         Import-Module (Resolve-Path "$PSScriptRoot/../lib/PathSafety.psm1").Path -Force
         Import-Module (Resolve-Path "$PSScriptRoot/../lib/V8.psm1").Path -Force

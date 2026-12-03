@@ -31,8 +31,9 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, dump, install_hooks, kit_setup, profile, review_pack, runner,
-    sdd, session_board, session_check, supply_marker, sync, unica, verify,
+    adopt, check, cli, config, doc, dump, env_check, install_hooks, kit_setup, pr_gate, profile,
+    provision, review_pack, runner, sdd, session_board, session_check, supply_marker, sync, unica,
+    verify,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -88,11 +89,14 @@ fn print_help(root: Option<&Path>) {
     names.push(review_pack::COMMAND.to_string());
     names.push(kit_setup::COMMAND.to_string());
     names.push(sdd::COMMAND.to_string());
+    names.push(pr_gate::COMMAND.to_string());
     names.push(install_hooks::COMMAND.to_string());
     names.push(supply_marker::COMMAND.to_string());
     names.push(verify::COMMAND.to_string());
     names.push(sync::COMMAND.to_string());
     names.push(dump::COMMAND.to_string());
+    names.push(provision::COMMAND.to_string());
+    names.push(env_check::COMMAND.to_string());
     names.sort();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
@@ -992,6 +996,12 @@ fn main() {
     if is_command(&command, verify::COMMAND) {
         exit(verify_command(&tokens[1..]));
     }
+    if is_command(&command, env_check::COMMAND) {
+        exit(env_command(&tokens[1..]));
+    }
+    if is_command(&command, provision::COMMAND) {
+        exit(provision_command(&tokens[1..]));
+    }
     if is_command(&command, dump::COMMAND) {
         exit(dump_command(&tokens[1..]));
     }
@@ -1006,6 +1016,9 @@ fn main() {
     }
     if is_command(&command, kit_setup::COMMAND) {
         exit(kit_setup_command(&tokens[1..]));
+    }
+    if is_command(&command, pr_gate::COMMAND) {
+        exit(pr_gate_command(&tokens[1..]));
     }
     if is_command(&command, sdd::COMMAND) {
         exit(sdd_command(&tokens[1..]));
@@ -1051,4 +1064,138 @@ fn main() {
     }
     let root = root.unwrap_or_else(|e| fail("kit", &e, 1));
     exit(dispatch(&root, &tokens));
+}
+
+/// `kit pr-gate <крок> …` (ADR-0027 п. 3; межа безпеки ADR-0017).
+fn pr_gate_command(args: &[String]) -> i32 {
+    const NAME: &str = pr_gate::COMMAND;
+    let spec = [
+        ("Base", cli::Kind::Str),
+        ("Title", cli::Kind::Str),
+        ("BodyFile", cli::Kind::Str),
+        ("MergeableTimeout", cli::Kind::Str),
+        ("Draft", cli::Kind::Switch),
+        ("Squash", cli::Kind::Switch),
+        ("Merge", cli::Kind::Switch),
+        ("Resume", cli::Kind::Switch),
+    ];
+    let parsed =
+        cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| process_fail(NAME, &m, 2));
+    if parsed.help {
+        println!("{}", pr_gate::USAGE);
+        return 0;
+    }
+    let switch = |n: &str| matches!(parsed.named.get(n), Some(cli::Value::Switch(true)));
+    let o = pr_gate::Opts {
+        base: text_arg(&parsed, "Base"),
+        title: text_arg(&parsed, "Title"),
+        body_file: text_arg(&parsed, "BodyFile"),
+        mergeable_timeout: text_arg(&parsed, "MergeableTimeout"),
+        draft: switch("Draft"),
+        squash: switch("Squash"),
+        merge: switch("Merge"),
+        resume: switch("Resume"),
+    };
+    match pr_gate::run(&process_cwd(NAME), &parsed.positional, &o) {
+        Ok(code) => code,
+        Err(f) => process_fail(NAME, &f.message, f.code),
+    }
+}
+
+/// `kit provision [-RepoRoot p] [-Workspace w] [-Source s] [-Template f.dt] [-Remember] [-ServerBase Existing]
+/// [-RunnerPath p] [-Apply]`: префлайт `Mode::Strict` → `provision::run`. `-ServerBase` приймає лише `Existing`
+/// (ValidateSet у PowerShell-версії): інше значення — помилка виклику, код 2, до префлайту.
+/// Коди: 0 — прев'ю чи виконано; 1 — зупинка; 2 — помилка виклику.
+fn provision_command(args: &[String]) -> i32 {
+    const NAME: &str = provision::COMMAND;
+    let mut spec: Vec<(&str, cli::Kind)> = vec![
+        ("RepoRoot", cli::Kind::Str),
+        ("Workspace", cli::Kind::Str),
+        ("Source", cli::Kind::Str),
+        ("Template", cli::Kind::Str),
+        ("ServerBase", cli::Kind::Str),
+        ("RunnerPath", cli::Kind::Str),
+    ];
+    spec.push(("Remember", cli::Kind::Switch));
+    spec.push(("Apply", cli::Kind::Switch));
+    let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(NAME, &m, 2));
+    if parsed.help {
+        println!(
+            "usage: kit provision [-RepoRoot <значення>] [-Workspace <значення>] [-Source <значення>] [-Template <значення>] [-Remember] [-ServerBase <Existing>] [-RunnerPath <значення>] [-Apply]"
+        );
+        return 0;
+    }
+    if let Some(first) = parsed.positional.first() {
+        fail(
+            NAME,
+            &format!(
+                "позиційний токен '{first}': команди сховища приймають лише -Ім'я значення і -Прапорець (pwsh -File розщеплює -Ім'я:значення на два токени — пиши -Ім'я значення)"
+            ),
+            2,
+        );
+    }
+    let server_base = str_arg(&parsed, "ServerBase");
+    if let Some(v) = &server_base
+        && !v.eq_ignore_ascii_case("Existing")
+    {
+        fail(
+            NAME,
+            &format!("-ServerBase: значення '{v}' недопустиме; допустиме лише Existing"),
+            2,
+        );
+    }
+    let repo_root = match str_arg(&parsed, "RepoRoot") {
+        Some(r) => PathBuf::from(r),
+        None => std::env::current_dir()
+            .unwrap_or_else(|e| fail(NAME, &format!("поточна тека не визначена: {e}"), 1)),
+    };
+    let ctx = config::preflight(&repo_root, config::Mode::Strict)
+        .unwrap_or_else(|stop| fail(NAME, &stop.message, 1));
+    let opts = provision::Options {
+        workspace: str_arg(&parsed, "Workspace"),
+        source: str_arg(&parsed, "Source"),
+        apply: switch_arg(&parsed, "Apply"),
+        template: str_arg(&parsed, "Template"),
+        remember: switch_arg(&parsed, "Remember"),
+        server_base: server_base.filter(|v| !v.is_empty()),
+        runner_path: str_arg(&parsed, "RunnerPath")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+    };
+    provision::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
+/// `kit env [-InstalledPluginsPath p] [-RunnerPath p] [-PlatformRoot p]`: перевірка середовища (перенос
+/// `check-environment.ps1`). Коди: 0 — конвеєр запуститься; 1 — не виконано обов'язкову умову; 2 — помилка виклику.
+fn env_command(args: &[String]) -> i32 {
+    const NAME: &str = env_check::COMMAND;
+    let spec = [
+        ("InstalledPluginsPath", cli::Kind::Str),
+        ("RunnerPath", cli::Kind::Str),
+        ("PlatformRoot", cli::Kind::Str),
+    ];
+    let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(NAME, &m, 2));
+    if parsed.help {
+        println!(
+            "usage: kit env [-InstalledPluginsPath <реєстр>] [-RunnerPath <раннер>] [-PlatformRoot <корінь платформ>]"
+        );
+        return 0;
+    }
+    if let Some(first) = parsed.positional.first() {
+        fail(
+            NAME,
+            &format!("позиційний токен '{first}': команда приймає лише -Ім'я значення"),
+            2,
+        );
+    }
+    let opts = env_check::Options {
+        installed_plugins_path: str_arg(&parsed, "InstalledPluginsPath").map(PathBuf::from),
+        runner_path: str_arg(&parsed, "RunnerPath")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+        platform_root: str_arg(&parsed, "PlatformRoot")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+    };
+    env_check::run(&opts).unwrap_or_else(|m| fail(NAME, &m, 2))
 }

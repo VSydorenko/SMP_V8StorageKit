@@ -446,3 +446,8 @@ pub fn export_tree(
     stream.finish(false)?;
     Ok(blobs.len())
 }
+
+/// Де git у `PATH` (`kit env`: «git не знайдено в PATH» відрізняється від «git не виконався»). Лише пошук файлу.
+pub fn locate() -> Option<std::path::PathBuf> {
+    crate::proc::find_program("git")
+}

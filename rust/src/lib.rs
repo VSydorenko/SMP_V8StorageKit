@@ -17,6 +17,7 @@ pub mod config;
 pub mod dump;
 // `kit doc` і `kit review-pack`: команди процесу (ADR-0027 п. 3).
 pub mod doc;
+pub mod env_check;
 pub mod gh;
 pub mod git;
 pub mod git_merge;
@@ -31,8 +32,10 @@ pub mod install_hooks;
 pub mod path_safety;
 // Платформа 1С (`1cv8.exe`, DESIGNER): єдине місце запуску; лише операції, які кличуть `verify` і `dump`.
 pub mod platform;
+pub mod pr_gate;
 pub mod proc;
 pub mod profile;
+pub mod provision;
 pub mod repo_path;
 pub mod review_pack;
 pub mod runner;

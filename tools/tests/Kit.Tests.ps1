@@ -82,7 +82,7 @@ Export-ModuleMember -Function Invoke-KitProbe
     }
 
     It 'sync: -ForVersion і -SkipVersion — числові параметри kit.exe, а не прапорці: без значення код 2' {
-        # sync виконує kit.exe (2.0.35): тип параметра доводить поведінка справжньої команди, а не оголошення
+        # sync виконує kit.exe (2.0.38): тип параметра доводить поведінка справжньої команди, а не оголошення
         # в Invoke-KitSync. Прапорець не вимагав би значення, а значення-не-число пройшло б тихо.
         $exe = Get-KitExe -Kit $script:Kit
         $out = & $exe sync -RepoRoot $script:Repo -ForVersion 2>&1 | Out-String
@@ -202,7 +202,7 @@ Describe 'Copy-KitTools — повнота пісочниці' {
 Describe 'Інваріант -Apply — прямий виклик диспетчера' {
     # `pwsh -File` сам розщеплює -Ім'я:значення на два токени: `-Apply:false` доходить до скрипта як
     # `-Apply` + `False`. Прийми диспетчер позиційний токен — `sync -Apply:false` застосував би
-    # замість прев'ю. Заглушка apply-probe лише в копії; sync із 2.0.35 виконує kit.exe: друкує, що отримала, — маркер доводить, чи її кликали.
+    # замість прев'ю. Заглушка apply-probe лише в копії; sync із 2.0.38 виконує kit.exe: друкує, що отримала, — маркер доводить, чи її кликали.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:ApplyKit = Copy-KitTools -Root (Join-Path $TestDrive 'apply-kit')
@@ -263,8 +263,8 @@ Describe 'Контракт кодів — кожен код справжньою
             $errFile = Join-Path $TestDrive "codes-err-$([guid]::NewGuid()).txt"
             Push-Location $Cwd
             try {
-                # check, session-check і sync виконує kit.exe сам, решту — диспетчер.
-                if ($Arguments[0] -in 'check', 'session-check', 'sync') { $out = & (Get-KitExe -Kit $script:Kit) @Arguments 2>$errFile }
+                # check, session-check, pr-gate і sync виконує kit.exe сам, решту — диспетчер.
+                if ($Arguments[0] -in 'check', 'session-check', 'pr-gate', 'sync') { $out = & (Get-KitExe -Kit $script:Kit) @Arguments 2>$errFile }
                 else { $out = & pwsh -NoProfile -File $script:Kit @Arguments 2>$errFile }
                 $code = $LASTEXITCODE
             }
