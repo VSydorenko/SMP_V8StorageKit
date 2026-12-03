@@ -681,4 +681,39 @@ Describe 'pr-gate — запобіжники' {
         $lines | Should -Contain 'no matching PRs'
         $w.Calls.Count | Should -BeGreaterOrEqual 3
     }
+
+
+    It 'сирота злитої гілки видаляється; незлитої, не за схемою, зареєстрований worktree і .scratch лишаються' {
+        $r = New-PgRepo -Name 'orphans' -Profile @{ workspace = @{ mode = 'worktree' } }
+        $rules = @(@{ prefix = @('issue', 'view'); stdout = '{"number":20,"title":"Thing","state":"OPEN"}' }, @{ prefix = @('pr', 'list'); stdout = '[]' })
+        $null = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('start', '20', 'live') -Rules $rules
+        $wt = Join-Path $r.Dir '.worktrees'
+        # Злита гілка (на верхівці main), незлита (власний коміт), без гілки.
+        git -C $r.Dir branch issue-30-merged
+        git -C $r.Dir switch -q -c issue-31-open
+        [System.IO.File]::WriteAllText((Join-Path $r.Dir 'o.txt'), "o`n")
+        git -C $r.Dir add o.txt
+        git -C $r.Dir commit -q -m o
+        git -C $r.Dir switch -q main
+        $dirs = '30-merged', '31-open', '32-nobranch', 'notes', '.scratch/keep'
+        foreach ($d in $dirs) {
+            New-Item -ItemType Directory -Path (Join-Path $wt $d) -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $wt "$d/f.txt"), 'f')
+        }
+
+        $res = Invoke-PrGateCmd -Cwd $r.Dir -Arguments @('cleanup') -Rules $rules
+        $res.Code | Should -Be 0 -Because "$($res.Out)`n$($res.Err)"
+        $res.Out | Should -Match 'видалено теку-сироту .*30-merged'
+        $res.Out | Should -Match 'видалено теку-сироту .*32-nobranch'
+        Test-Path -LiteralPath (Join-Path $wt '30-merged') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $wt '32-nobranch') | Should -BeFalse
+        # Контроль: незлита й невідома лишились.
+        $res.Out | Should -Match '31-open — гілка issue-31-open не злита, лишаю'
+        $res.Out | Should -Match 'notes — гілка невідома, лишаю'
+        Test-Path -LiteralPath (Join-Path $wt '31-open/f.txt') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $wt 'notes/f.txt') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $wt '.scratch/keep/f.txt') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $wt '20-live/.git') | Should -BeTrue -Because 'зареєстрований worktree не чіпається'
+        $res.Out | Should -Not -Match '20-live'
+    }
 }

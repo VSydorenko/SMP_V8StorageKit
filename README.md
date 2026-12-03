@@ -266,7 +266,7 @@ Kit працює лише з форматом Designer. Вихідники в ED
 | `sdd` | Журнал виконання плану: вікна задач, раунди, рішення | `init <план>`, `dispatch <N> -Model … -Weight …` (повторний — відновлення), `review`, `fix <N> -Note …`, `done`, `ruling`, `status`, `close` |
 | `review-pack` | Пакет для рецензента: лише зміни гілки | `review-pack <base> [<head>]`, `review-pack -Branch` |
 | `doc` | Читання документа частинами, пошук | `doc <файл>`, `doc <файл> §N`, `doc find` |
-| `pr-gate` | Життя PR і worktree | `start <issue> [<slug>]`, `open [-Draft]`, `ready`, `land <pr> [-CiTimeout <с>] [-AllowNoCi]`, `cleanup`, `scratch add\|rm`, `watch`. Перевірки CI (GitHub checks) `land`, `ready` і `watch` дивляться лише за `pr.ci.required: true` у профілі; типово вимкнено |
+| `pr-gate` | Життя PR і worktree | `start <issue> [<slug>]`, `open [-Draft]`, `ready`, `land <pr> [-CiTimeout <с>] [-AllowNoCi]`, `cleanup [<worktree>]` (без шляху прибирає теки-сироти в `.worktrees`), `scratch add\|rm`, `watch`. Перевірки CI (GitHub checks) `land`, `ready` і `watch` дивляться лише за `pr.ci.required: true` у профілі; типово вимкнено |
 | `session-board` | Дошка сесій для архітектора | `session-board [-Fetch]` |
 | `kit-setup` | Підключення процесу до проєкту, відставання версії, застарілі імена | `kit-setup -DryRun`, `kit-setup -DryRun -Json` |
 
