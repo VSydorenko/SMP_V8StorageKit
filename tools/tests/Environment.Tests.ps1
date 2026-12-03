@@ -1,4 +1,20 @@
 #Requires -Version 7
+BeforeAll {
+    $script:CheckScript = Join-Path $PSScriptRoot '../check-environment.ps1' | Convert-Path
+    # Перевірки середовища виконує kit.exe env (Rust, #254); check-environment.ps1 — тонка обгортка над ним.
+    $script:KitExe = Join-Path $PSScriptRoot '../../bin/kit.exe' | Convert-Path
+
+    function script:New-Registry {
+        param(
+            [Parameter(Mandatory)][string]$Path,
+            [Parameter(Mandatory)][hashtable]$Plugins
+        )
+        [pscustomobject]@{ version = 2; plugins = $Plugins } |
+            ConvertTo-Json -Depth 8 |
+            Set-Content -LiteralPath $Path -Encoding UTF8
+    }
+}
+
 Describe 'check-environment.ps1: Уніка й раннер — обов''язкова частина конвеєра' {
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
@@ -143,3 +159,4 @@ Describe 'kit env: платформа, git, Pester, інструменти пр�
         $r | Should -BeLike '*Середовище v8storagekit*Конвеєр:*' -Because $r
         $r | Should -BeLike '*[[]+] Плагін unica 0.16*' -Because $r
     }
+}
