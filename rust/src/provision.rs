@@ -51,7 +51,7 @@ fn say(line: &str) {
 
 /// `Get-ChildItem -Recurse -File -ErrorAction SilentlyContinue`: чи є в дереві хоч один файл. Нечитана тека —
 /// як порожня (тиха помилка).
-fn has_any_file(dir: &Path) -> bool {
+pub(crate) fn has_any_file(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
@@ -145,7 +145,7 @@ fn owner_missing_message(ws: &Workspace) -> String {
             object_word(adopted)
         )
     } else {
-        "Розширення цього воркспейсу не позичає жодного об'єкта, але це не рятує: заглушка (tools/assets/empty-extension) не тримає типи власника (наприклад, УНФ), і push без нього так само не проходить.".to_string()
+        "Розширення цього воркспейсу не позичає жодного об'єкта, але це не рятує: порожнє розширення-заглушка не тримає типи власника (наприклад, УНФ), і push без нього так само не проходить.".to_string()
     };
     format!(
         "Воркспейсу '{p}' бракує власника: {label} на диску порожнє або відсутнє. {why} \

@@ -564,8 +564,6 @@ Describe 'kit verify — живе сховище: рівні → сховище 
         $s = Run @('sync', '-Apply', '-MaxVersions', '1')
         if (Complete-Authors -Output $s.Output) { $s = Run @('sync', '-Apply', '-MaxVersions', '1') }
         $s.ExitCode | Should -Be 0 -Because $s.Output
-        $s.Output | Should -Not -BeLike '*запасний шлях*' -Because $s.Output
-        $s.Output | Should -Not -BeLike '*База агента не змінювалась*' -Because $s.Output
         $s.Output | Should -BeLike '*тепер містить версію*' -Because $s.Output
         $v = Run @('verify')
         $v.ExitCode | Should -Be 0 -Because $v.Output

@@ -625,45 +625,6 @@ pub fn create_file_infobase_replacing(
     Ok(())
 }
 
-/// `New-ExtensionInfobase`: тимчасова файлова ІБ зі стабом розширення під іменем джерела. Повертає перемикач `/F "…"`.
-pub fn create_extension_infobase(
-    v8_path: &Path,
-    ib_path: &Path,
-    extension: &str,
-    stub_path: &Path,
-    must_be_under: &Path,
-    repo_root: &Path,
-    owned_root: Option<&Path>,
-) -> Result<String, String> {
-    create_file_infobase_replacing(v8_path, ib_path, must_be_under, repo_root, owned_root)?;
-    let switch = format!("/F \"{}\"", ib_path.display());
-    let stub = fs::canonicalize(stub_path)
-        .map(|p| {
-            let s = p.display().to_string();
-            s.strip_prefix("\\\\?\\").unwrap_or(&s).to_string()
-        })
-        .map_err(|e| format!("'{}': {e}", stub_path.display()))?;
-    let d = Designer {
-        v8_path,
-        ib_switch: &switch,
-        user: "",
-        password: "",
-    };
-    let r = run_designer(
-        &d,
-        &[format!(
-            "/LoadConfigFromFiles \"{stub}\" -Extension {extension}"
-        )],
-    )?;
-    if r.exit_code != 0 {
-        return Err(format!(
-            "Не вдалося створити розширення {extension} у тимчасовій ІБ: {}",
-            r.output
-        ));
-    }
-    Ok(switch)
-}
-
 /// Перелік платформ, потрібний лише для `-DumpPlatform`: без нього перелік не питається взагалі.
 pub fn installed_for_dump(roots: &Roots, dump_platform: Option<&str>) -> Option<Vec<Installed>> {
     dump_platform.map(|_| installed_platforms(roots))

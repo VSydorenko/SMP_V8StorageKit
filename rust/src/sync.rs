@@ -17,10 +17,12 @@ use crate::git_merge::{merge_branch_into, merged_into, on_main_branch};
 use crate::mirror::{self, NETWORK_GUARD};
 use crate::path_safety::{assert_build_path, remove_directory};
 use crate::platform::{self, CheckoutError, Designer, Installed, Repository, Roots, Target};
+use crate::provision::has_any_file;
 use crate::storage_branch::{self, restore_mirror_step};
 use crate::storage_report::{self, VersionRecord};
 use crate::unica_step::{
-    AlignOp, AlignStep, NextStep, align_step, write_align_step, write_align_stops, write_stop_lines,
+    AlignOp, AlignStep, NextStep, align_step, push_step, write_align_step, write_align_stops,
+    write_stop_lines,
 };
 use crate::verify::{
     agent_platform, agent_release, installed_runner, platform_version_from_path, source_infobase,
@@ -48,8 +50,28 @@ pub struct Options {
     /// Корені платформ: `-PlatformRoot` (x64) і `-PlatformRootX86`; без них — типові (як `dump`).
     pub platform_root: Option<PathBuf>,
     pub platform_root_x86: Option<PathBuf>,
-    /// Стаб розширення для запасного шляху (`tools/assets/empty-extension` у теці плагіна).
-    pub stub_path: PathBuf,
+}
+
+/// Зупинка «розширення ще немає в базі агента»: тимчасової ІБ із заглушкою kit не створює — база агента єдина.
+/// Крок залежить від того, чи є дерево розширення в git.
+fn extension_missing_stop(src: &Source, workspace: &str, platform_reply: &str) -> String {
+    let next = if has_any_file(Path::new(&src.full_path)) {
+        format!(
+            "Дерево розширення в git є — завантажте його в базу агента (воркспейс '{workspace}'): {}, потім той самий виклик з \"dryRun\":false; тоді повторіть sync. Звичайний push відповів би no_memory — розширення ще немає в пам'яті раннера.",
+            push_step(&src.key)
+        )
+    } else {
+        format!(
+            "Дерева розширення в git ще немає (перше підключення сховища). Спершу (воркспейс '{workspace}'): 1) скіл unica:cfe-init — створити тимчасове розширення-заглушку з іменем '{key}' (ім'я розширення = ім'я набору); 2) {} — спершу так, потім той самий виклик з \"dryRun\":false; 3) прибрати дерево заглушки з робочої копії ('{}') і НЕ комітити його в git — інакше перше злиття дзеркала дасть add/add-конфлікт; потім повторіть sync: розширення вже в базі агента, вивантаження зі сховища піде через заглушку.",
+            push_step(&src.key),
+            src.full_path,
+            key = src.key
+        )
+    };
+    format!(
+        "У базі агента немає розширення '{}' (воркспейс '{workspace}'). Тимчасової ІБ із заглушкою kit не створює: база агента єдина, і її не змінено. {next}\nПлатформа відповіла: {platform_reply}",
+        src.key
+    )
 }
 
 fn say(line: &str) {
@@ -620,10 +642,9 @@ impl Run<'_> {
         remove_directory(&work_dir)?;
         std::fs::create_dir_all(&work_dir).map_err(|e| format!("'{}': {e}", work_dir.display()))?;
 
-        let mut ib_switch = agent.ib_switch.clone();
-        let mut ib_user = agent.user.clone();
-        let mut ib_password = agent.password.expose().to_string();
-        let mut fallback = false;
+        let ib_switch = agent.ib_switch.clone();
+        let ib_user = agent.user.clone();
+        let ib_password = agent.password.expose().to_string();
         say(&format!(
             "База агента: {ib_switch} (воркспейс {})",
             agent.workspace
@@ -673,29 +694,12 @@ impl Run<'_> {
         let all = match read_versions(&ib_switch, &ib_user, &ib_password) {
             Ok(v) => v,
             Err(e) => {
-                // Розширення, якого ще немає в базі агента, — не зупинка, а весь прогін джерела у тимчасовій
-                // порожній ІБ із заглушкою. Лише EXTENSION; будь-яка інша помилка звіту — зупинка.
+                // Розширення, якого ще немає в базі агента, — зупинка: другої бази kit не створює.
+                // Будь-яка інша помилка звіту (і CONFIGURATION) — теж зупинка, з власним текстом.
                 if !is_extension || !platform::is_extension_not_found(&e) {
                     return Err(e);
                 }
-                let build = root.join("build");
-                ib_switch = platform::create_extension_infobase(
-                    &v8_path,
-                    &work_dir.join("ib"),
-                    &src.key,
-                    &self.opts.stub_path,
-                    &work_dir,
-                    &root,
-                    Some(&build),
-                )?;
-                ib_user = String::new();
-                ib_password = String::new();
-                fallback = true;
-                say(&format!(
-                    "  УВАГА: розширення '{}' ще немає в базі агента — прогін у тимчасовій ІБ із заглушкою, без власника. Формат історичних комітів може відрізнятися (GUID замість імен у посиланнях); після злиття й push Уніки з \"force\":true для цього розширення (його ще немає в пам'яті раннера, звичайний push відповів би no_memory) наступні версії підуть у базі агента. База агента в цьому прогоні не змінюється.",
-                    src.key
-                ));
-                read_versions(&ib_switch, &ib_user, &ib_password)?
+                return Err(extension_missing_stop(src, &agent.workspace, &e));
             }
         };
         let max_version = all.iter().map(|v| v.version).max();
@@ -889,7 +893,6 @@ impl Run<'_> {
                 ib_password: &ib_password,
                 repo: &repo,
                 target: &target,
-                fallback,
                 workspace: &agent.workspace,
             },
             &mut shifted,
@@ -899,7 +902,7 @@ impl Run<'_> {
         // Крок для КОЖНОГО зсунутого набору: зсунутий, щойно почалось перше оновлення бази агента (shifted), а не за
         // кількістю перенесених версій — UpdateCfg міг пройти, а дамп впасти. Друкується й коли обробка джерела
         // кинула помилку (помилка летить далі незмінною): інакше база тримала б версію сховища, а git — іншу.
-        if shifted && !fallback {
+        if shifted {
             let on_main = on_main_branch(&root, &self.ctx.main_branch);
             let step = align_step(src, on_main, &self.ctx.main_branch, &say);
             write_align_step(&step, next, &say);
@@ -931,18 +934,12 @@ impl Run<'_> {
             acc.push_stops.push(stop);
         }
 
-        // Контракт sync: перемотування історії ЗАМІНЮЄ конфігурацію в базі агента. Запасний шлях базу агента не чіпав.
-        if c.fallback {
-            say(
-                "База агента не змінювалась (запасний шлях). Далі: злиття дзеркала → push Уніки з \"force\":true для цього розширення (його ще немає в пам'яті раннера; звичайний push відповів би no_memory) — розширення з'явиться в базі агента.",
-            );
-        } else {
-            say(&format!(
-                "База агента воркспейсу '{}' тепер містить версію {} зі сховища — це контракт sync, не збій.",
-                c.workspace,
-                done.last().copied().unwrap_or_default()
-            ));
-        }
+        // Контракт sync: перемотування історії ЗАМІНЮЄ конфігурацію в базі агента.
+        say(&format!(
+            "База агента воркспейсу '{}' тепер містить версію {} зі сховища — це контракт sync, не збій.",
+            c.workspace,
+            done.last().copied().unwrap_or_default()
+        ));
         if (c.wt.created || opts.merge_main) && !self.main_merge(src)? {
             acc.merge_failed = true;
         }
@@ -1084,7 +1081,6 @@ struct ApplyCtx<'a> {
     ib_password: &'a str,
     repo: &'a Repository<'a>,
     target: &'a Target<'a>,
-    fallback: bool,
     workspace: &'a str,
 }
 
