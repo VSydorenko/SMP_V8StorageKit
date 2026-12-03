@@ -39,7 +39,7 @@ function script:Invoke-LiveDesigner {
     $argLine = (@('DESIGNER', $IbSwitch, '/DisableStartupDialogs') + $Arguments + ('/Out "{0}"' -f $log)) -join ' '
     Invoke-LiveV8 -V8Path $V8Path -Log $log -ArgLine $argLine
 }
-# Тимчасова ІБ з розширенням зі стабу tools/assets/empty-extension (те, що sync робить сам у Rust).
+# Тимчасова ІБ з розширенням зі стабу tools/assets/empty-extension — лише фікстура живого тесту (sync такої бази не створює, #279).
 function script:New-LiveExtensionInfobase {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$ExtensionName, [Parameter(Mandatory)][string]$StubPath, [string]$V8Path = (Get-LiveV8Path))
     New-LiveFileInfobase -Path $Path -V8Path $V8Path | Out-Null

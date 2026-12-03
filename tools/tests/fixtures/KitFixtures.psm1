@@ -806,8 +806,8 @@ function Copy-KitTools {
     param([Parameter(Mandatory)][string]$Root)
 
     $kitRoot = (Resolve-Path "$PSScriptRoot/../../..").Path
-    # tools/assets: sync вантажить звідти стаб tools/assets/empty-extension у тимчасову ІБ через
-    # New-ExtensionInfobase, codex-audit — схему звіту; без копії тут команда в пісочниці падає ще до
+    # tools/assets: стаб tools/assets/empty-extension — фікстура живих тестів (sync його не вантажить, #279);
+    # codex-audit — схему звіту; без копії тут команда в пісочниці падає ще до
     # звернення до сховища (живий Integration-прогін це й спіймав).
     # hooks, skills/storage-rules: хук старту сесії живе в самому плагіні (`bin/kit.exe session-start`, #51),
     # бере корінь плагіна з теки над bin/ і читає з нього hooks/communication-rules.md — тож копія плагіна несе

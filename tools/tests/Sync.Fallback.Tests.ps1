@@ -1,12 +1,9 @@
 #Requires -Version 7
-Describe 'kit sync — запасний шлях для розширення без бази агента (фальшива платформа)' {
-    # Інваріанти: перемикання на тимчасову ІБ із заглушкою — лише для EXTENSION і лише на відповіді
-    # «розширення не знайдено»; весь прогін джерела (звіт і кожна версія) іде в тимчасовій ІБ;
-    # база агента не чіпається. Запасний шлях — ознака ДЖЕРЕЛА (попередження в його секції виводу), не прогону.
-    # kit sync виконує kit.exe підпроцесом (Invoke-KitSyncCli). Платформа і раннер — фальшиві
-    # процеси, не Mock (див. Sync.Order.Tests.ps1): відповідь «не знайдено» — збій Report у сценарії платформи для
-    # бази агента (поле failures.ib), тимчасова ІБ — справжній CreateInfobase фальшивої платформи, усі виклики — в
-    # її журналі.
+Describe 'kit sync — розширення без бази агента: зупинка, другої бази kit не створює (фальшива платформа)' {
+    # Інваріант (#279): розширення «не знайдено» в базі агента — зупинка з кодом 1 і кроком (push force, якщо дерево
+    # в git є; ручне завантаження, якщо ні); тимчасової ІБ і зміни бази агента немає. Лише EXTENSION і лише на цій
+    # відповіді. Платформа і раннер — фальшиві процеси (див. Sync.Order.Tests.ps1): «не знайдено» — збій Report у
+    # сценарії платформи для бази агента (поле failures.ib); усі виклики платформи — в її журналі.
     BeforeAll {
         Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
         $script:Kit = Copy-KitTools -Root (Join-Path $TestDrive 'kit')
@@ -18,7 +15,7 @@ Describe 'kit sync — запасний шлях для розширення б�
             @{ version = $Version; user = 'gitbot'; comment = $Comment; files = @{} }
         }
         # WithAgentBase: без бази агента виконання зупинилось би в Get-KitSourceInfobase ДО звіту, і
-        # тест не дійшов би до запасного шляху (kit-dev, case 21 (б)). Каталог сховища — реальний,
+        # тест не дійшов би до звіту (kit-dev, case 21 (б)). Каталог сховища — реальний,
         # з накладки: перевірка його існування стоїть перед звітом. Платформа — фальшива, з версіями для кожного
         # сховища; $ReportFailure — текст відповіді, з якою Report у базі агента (не в тимчасовій ІБ) падає;
         # $FailExtension звужує збій до звіту цього розширення. Платформа — у $script:Platform, база агента — в $script:AgentIb.
@@ -57,11 +54,6 @@ Describe 'kit sync — запасний шлях для розширення б�
             "$v".Trim().Trim('"').TrimEnd(';').Replace('/', '\').TrimEnd('\').ToLowerInvariant()
         }
         function script:Get-Calls { param([string]$Op) @(Get-KitFakePlatformCalls -Platform $script:Platform | Where-Object { -not $Op -or $_.op -eq $Op }) }
-        # Виклики платформи в базі, яка не є базою агента (тимчасова ІБ запасного шляху).
-        function script:Get-TempIbCalls {
-            $agent = $script:AgentIb.Replace('/', '\').TrimEnd('\').ToLowerInvariant()
-            @(Get-Calls | Where-Object { $_.op -ne 'CreateInfobase' -and (Get-CallIb $_) -ne $agent })
-        }
         function script:Get-AgentIbCalls {
             $agent = $script:AgentIb.Replace('/', '\').TrimEnd('\').ToLowerInvariant()
             @(Get-Calls | Where-Object { (Get-CallIb $_) -eq $agent })
@@ -69,55 +61,53 @@ Describe 'kit sync — запасний шлях для розширення б�
         # Зупинка sync: код 1, перший рядок помилки на stderr — `sync: ERROR …`.
         function script:Assert-SyncStops { param($Result, [string]$Like) $Result.ExitCode | Should -Be 1; $Result.Output | Should -BeLike "*sync: ERROR*$Like" }
         $script:NotFound = 'Расширение конфигурации с указанным именем не найдено'
+        # Дерево розширення на диску: є хоч один файл або жодного.
+        function script:Set-ExtensionTree {
+            param([string]$Repo, [bool]$Present)
+            $tree = Join-Path $Repo 'Alpha_SMB/cfe/src'
+            if (Test-Path -LiteralPath $tree) { Get-ChildItem -LiteralPath $tree -Recurse -File | Remove-Item -Force }
+            if ($Present) {
+                New-Item -ItemType Directory -Path $tree -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $tree 'Configuration.xml') -Value '<x/>' -Encoding UTF8
+            }
+        }
+        # Тимчасової ІБ немає, база агента бачила лише збійний звіт, гілки дзеркала не створено.
+        function script:Assert-NothingElseDone {
+            param([string]$Repo)
+            (Get-Calls 'CreateInfobase').Count | Should -Be 0
+            @(Get-AgentIbCalls | ForEach-Object op) | Should -Be @('Report')
+            @(Get-Calls | Where-Object { $_.op -in 'UpdateCfg', 'DumpConfigToFiles', 'LoadConfigFromFiles' }).Count | Should -Be 0
+            git -C $Repo rev-parse --verify --quiet refs/heads/storage/Alpha_SMB 2>$null | Should -BeNullOrEmpty
+        }
     }
 
-
-    It 'розширення «не знайдено» в базі агента — прогін у тимчасовій ІБ, попередження, коміти, база агента не чіпана' {
+    It 'розширення «не знайдено», дерево в git є — зупинка 1 з кроком push force, без тимчасової ІБ і змін бази агента' {
         $repo = New-FallbackRepo 'fb-ext' -ReportFailure $script:NotFound -FailExtension 'Alpha_SMB'
-        # Користувач бази агента задано: у тимчасовій ІБ його бути не мусить.
-        Set-KitFakeAgentBase -Repo $repo -Connection 'File=build/ib' -User 'agent'
-        $out = (Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }).Output
-        $out | Should -BeLike '*прогін у тимчасовій ІБ із заглушкою*'
-        $out | Should -BeLike '*База агента не змінювалась*'
-        $out | Should -Not -BeLike '*тепер містить версію*'
-        @(git -C $repo log --format=%H storage/Alpha_SMB).Count | Should -Be 2
-        # База агента бачила лише збійний звіт; кожна інша платформна операція (звіт, UpdateCfg і дамп кожної версії) — у тимчасовій ІБ.
-        @(Get-AgentIbCalls | ForEach-Object op) | Should -Be @('Report')
-        $temp = Get-TempIbCalls
-        @($temp | Where-Object op -eq 'UpdateCfg').Count | Should -Be 2
-        @($temp | Where-Object op -eq 'DumpConfigToFiles').Count | Should -Be 2
-        # Користувач тимчасової ІБ — порожній (у ній користувачів немає), не користувач бази агента.
-        @($temp | Where-Object { $_.argv -contains '/N' }).Count | Should -Be 0
-        (Get-AgentIbCalls)[0].argv | Should -Contain '/N' -Because 'контроль: звіт у базі агента ніс користувача'
-        (Get-Calls 'CreateInfobase').Count | Should -Be 1
-        # Тимчасова ІБ розширення теж іде на платформі раннера, а не на Get-V8Path: інша платформа тут не існує,
-        # тож CreateInfobase у журналі фальшивої платформи раннера — і є доказом.
-    }
-
-    It 'Fallback — поле запису джерела: одне розширення запасним шляхом, інше штатно в тому самому прогоні' {
-        $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(
-            @{ Name = 'Alpha_SMB'; Type = 'EXTENSION'; Path = 'cfe/src' }
-            @{ Name = 'Beta_SMB';  Type = 'EXTENSION'; Path = 'cfe2/src' }) } }
-        $repo = New-FallbackRepo 'fb-two' -Workspaces $ws -ReportFailure $script:NotFound -FailExtension 'Alpha_SMB'
+        Set-ExtensionTree -Repo $repo -Present $true
         $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
-        # Обидва джерела перенесено (по гілці на джерело); запасний шлях — лише в Alpha_SMB: попередження називає тільки його.
-        git -C $repo rev-parse --verify --quiet refs/heads/storage/Alpha_SMB | Should -Not -BeNullOrEmpty
-        git -C $repo rev-parse --verify --quiet refs/heads/storage/Beta_SMB | Should -Not -BeNullOrEmpty
-        $r.Output | Should -BeLike "*розширення 'Alpha_SMB' ще немає в базі агента*"
-        $r.Output | Should -Not -BeLike "*розширення 'Beta_SMB' ще немає в базі агента*"
-        (Get-Calls 'CreateInfobase').Count | Should -Be 1
+        Assert-SyncStops $r "*У базі агента немає розширення 'Alpha_SMB'*"
+        $r.Output | Should -BeLike '*"op":"push"*"sourceSet":"Alpha_SMB"*"force":true*'
+        $r.Output | Should -Not -BeLike '*тимчасовій ІБ із заглушкою, без власника*'
+        Assert-NothingElseDone -Repo $repo
     }
 
-    It 'прев''ю (без -Apply) теж перемикається: звіт у тимчасовій ІБ, гілка не створюється' {
+    It 'розширення «не знайдено», дерева немає (перше підключення) — зупинка 1 з кроком заглушки (unica:cfe-init, push force, прибрати дерево) ' {
+        $repo = New-FallbackRepo 'fb-notree' -ReportFailure $script:NotFound -FailExtension 'Alpha_SMB'
+        Set-ExtensionTree -Repo $repo -Present $false
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
+        Assert-SyncStops $r "*У базі агента немає розширення 'Alpha_SMB'*"
+        $r.Output | Should -BeLike '*Дерева розширення в git ще немає*unica:cfe-init*"op":"push"*"sourceSet":"Alpha_SMB"*"force":true*НЕ комітити*повторіть sync*'
+        Assert-NothingElseDone -Repo $repo
+    }
+
+    It 'прев''ю (без -Apply) теж зупиняється: без тимчасової ІБ, гілка не створюється' {
         $repo = New-FallbackRepo 'fb-preview' -ReportFailure $script:NotFound -FailExtension 'Alpha_SMB'
-        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
-        (Get-Calls 'CreateInfobase').Count | Should -Be 1
-        @(Get-TempIbCalls | Where-Object op -eq 'Report').Count | Should -Be 1
-        @(Get-TempIbCalls | Where-Object { $_.op -notin 'Report', 'LoadConfigFromFiles' }).Count | Should -Be 0 -Because 'прев''ю — лише звіт (і заглушка при створенні тимчасової ІБ), без реплею'
-        git -C $repo rev-parse --verify --quiet refs/heads/storage/Alpha_SMB 2>$null | Should -BeNullOrEmpty
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
+        Assert-SyncStops $r "*У базі агента немає розширення 'Alpha_SMB'*"
+        Assert-NothingElseDone -Repo $repo
     }
 
-    It 'CONFIGURATION на тому самому тексті — зупинка, як зараз, без тимчасової ІБ' {
+    It 'CONFIGURATION на тому самому тексті — зупинка зі звітом платформи, без тимчасової ІБ' {
         $ws = [ordered]@{ 'Alpha_SMB' = @{ Infobase = 'File=build/ib'; Sets = @(@{ Name = 'base'; Type = 'CONFIGURATION'; Path = 'cf/src'; Truth = 'storage' }) } }
         $repo = New-FallbackRepo 'fb-cfg' -Workspaces $ws -ReportFailure $script:NotFound
         Assert-SyncStops (Invoke-KitSyncCli -Kit $script:Kit -Repo $repo) '*не найдено*'
@@ -125,41 +115,20 @@ Describe 'kit sync — запасний шлях для розширення б�
         (Get-Calls 'CreateInfobase').Count | Should -Be 0
     }
 
-    It 'розширення, інша помилка звіту (автентифікація) — зупинка, без тимчасової ІБ' {
+    It 'розширення, інша помилка звіту (автентифікація) — зупинка без кроку push, без тимчасової ІБ' {
         $repo = New-FallbackRepo 'fb-auth' -ReportFailure 'Ошибка аутентификации в хранилище конфигурации'
-        # kit обертає відповідь платформи про автентифікацію власним текстом.
-        Assert-SyncStops (Invoke-KitSyncCli -Kit $script:Kit -Repo $repo) '*відхилило користувача*'
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
+        Assert-SyncStops $r '*відхилило користувача*'
+        $r.Output | Should -Not -BeLike '*У базі агента немає розширення*'
         (Get-Calls 'Report').Count | Should -Be 1 -Because 'контроль: збійний звіт справді був'
         (Get-Calls 'CreateInfobase').Count | Should -Be 0
     }
 
-    It 'запасний шлях — кроку вирівнювання немає: база агента не зрушена, нічого вирівнювати' {
-        $repo = New-FallbackRepo 'fb-noalign' -ReportFailure $script:NotFound -FailExtension 'Alpha_SMB'
-        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
-        $text = $r.Output
-        $r.ExitCode | Should -Be 0
-        $text | Should -BeLike '*прогін у тимчасовій ІБ із заглушкою*' -Because 'контроль: це справді запасний шлях'
-        $text | Should -Not -BeLike '*"op":"pull"*'
-        $text | Should -Not -BeLike '*"op":"push"*'
-    }
-
-    It 'розширення, яке Є в базі агента — запасний шлях не вмикається' {
+    It 'розширення, яке Є в базі агента — зупинки немає, прогін доходить до звіту' {
         $repo = New-FallbackRepo 'fb-present' -Versions @(New-StorageVersion -Version 1)
-        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
+        $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo
+        $r.Output | Should -Not -BeLike '*У базі агента немає розширення*'
         (Get-Calls 'Report').Count | Should -Be 1 -Because 'контроль: прогін дійшов до звіту сховища'
         (Get-Calls 'CreateInfobase').Count | Should -Be 0
-    }
-
-    It '#26: запасний шлях — тимчасова ІБ не отримує пароль бази агента (звіт і checkout)' {
-        $repo = New-FallbackRepo 'fb-pwd' -ReportFailure $script:NotFound -FailExtension 'Alpha_SMB'
-        Set-KitFakeAgentBase -Repo $repo -Connection 'File=build/ib' -User 'agent' -Password 'Fb-agent-pw'
-        $null = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
-        # Контроль: до перемикання звіт по базі агента справді ніс її пароль.
-        $agentCalls = Get-AgentIbCalls
-        @($agentCalls | Where-Object { $_.op -eq 'Report' -and (($_.argv -join ' ') -like '*Fb-agent-pw*') }).Count | Should -Be 1
-        # Після перемикання — і звіт, і платформні виклики в тимчасовій ІБ без пароля (і без користувача бази агента).
-        $tmp = Get-TempIbCalls
-        $tmp.Count | Should -BeGreaterThan 1
-        @($tmp | Where-Object { ($_.argv -join ' ') -like '*Fb-agent-pw*' -or $_.argv -contains '/P' }).Count | Should -Be 0
     }
 }

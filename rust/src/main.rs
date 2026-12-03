@@ -361,11 +361,6 @@ fn sync_command(args: &[String]) -> i32 {
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)
     };
-    let stub_path = plugin_root()
-        .unwrap_or_else(|m| fail(NAME, &m, 1))
-        .join("tools")
-        .join("assets")
-        .join("empty-extension");
     let opts = sync::Options {
         workspace: str_arg(&parsed, "Workspace"),
         source: str_arg(&parsed, "Source"),
@@ -381,7 +376,6 @@ fn sync_command(args: &[String]) -> i32 {
         runner_path: path_arg("RunnerPath"),
         platform_root: path_arg("PlatformRoot"),
         platform_root_x86: path_arg("PlatformRootX86"),
-        stub_path,
     };
     sync::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
 }
