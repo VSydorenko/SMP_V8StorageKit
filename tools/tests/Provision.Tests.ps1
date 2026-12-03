@@ -425,8 +425,8 @@ Describe 'kit provision 1.5.0 — хто створює базу' {
         Add-Owner -Repo $repo
         $r = Invoke-Provision -Repo $repo
         $r.ExitCode | Should -Be 0
-        $r.Output | Should -BeLike '*unica.run {"op":"infobase.create","args":{},"dryRun":true}*'
-        $r.Output | Should -BeLike '*unica.run {"op":"push","args":{},"dryRun":true}*'
+        $r.Output | Should -BeLike '*unica.run {"workspace":"*","op":"infobase.create","args":{},"dryRun":true}*'
+        $r.Output | Should -BeLike '*unica.run {"workspace":"*","op":"push","args":{},"dryRun":true}*'
     }
     It 'файлова придатна, без .dt: -Apply не створює бази сам; після infobase.create — звичайний push без force' {
         $repo = New-KitFakeRepo -Root (Join-Path $TestDrive 'fit-apply') -WithHooks

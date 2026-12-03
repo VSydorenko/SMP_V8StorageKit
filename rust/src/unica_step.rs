@@ -5,12 +5,34 @@
 use crate::config::Source;
 use crate::supply::{self, Purpose, RecipeState, State};
 
+/// Адреса воркспейсу для поля `workspace` виклику Уніки: ім'я теки кореня репозиторію малими літерами, `/`, шлях
+/// воркспейсу з маніфесту як є. Kit не знає теки сесії; адреса вірна, коли сесія відкрита в корені репозиторію або
+/// корінь додано до сесії окремою текою — в обох випадках простір = ім'я теки кореня (#276).
+pub fn workspace_address(repo_root: &str, workspace: &str) -> String {
+    let normalized = repo_root.replace('\\', "/");
+    let space = normalized
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    format!("{space}/{}", workspace.replace('\\', "/"))
+}
+
+/// Префікс кроку `unica.run {"workspace":<адреса>,"op":…`: `workspace` — перше поле, на верхньому рівні поруч з `op`.
+pub fn run_head(address: &str, op: &str) -> String {
+    let ws = serde_json::to_string(address).unwrap_or_default();
+    let op = serde_json::to_string(op).unwrap_or_default();
+    format!("unica.run {{\"workspace\":{ws},\"op\":{op}")
+}
+
 /// `Format-KitUnicaRun` для `push` набору з `force:true` (єдиний виклик, який друкує kit після `verify`): рядок у формі
 /// Уніки 0.16. `dryRun:true` першим — конвенція kit; ім'я набору — JSON-рядок (кирилиця лишається читабельною).
-pub fn push_step(source_set: &str) -> String {
+pub fn push_step(address: &str, source_set: &str) -> String {
     let key = serde_json::to_string(source_set).unwrap_or_default();
     format!(
-        "unica.run {{\"op\":\"push\",\"args\":{{\"sourceSet\":{key},\"force\":true}},\"dryRun\":true}}"
+        "{},\"args\":{{\"sourceSet\":{key},\"force\":true}},\"dryRun\":true}}",
+        run_head(address, "push")
     )
 }
 
@@ -64,6 +86,7 @@ fn state_not_computed_line(source_set: &str, reason: &str) -> String {
 /// вендора missing/stale/unknown: push без .cf упав би на повному завантаженні, це зупинка `Blocked` з рецептом.
 /// `on_main_branch` обчислює викликач (поточна гілка = головна); він лише обирає варіант рецепту.
 pub fn align_step(
+    repo_root: &str,
     src: &Source,
     on_main_branch: bool,
     main_branch: &str,
@@ -79,7 +102,7 @@ pub fn align_step(
     let recipe_state = match &state {
         State::None | State::Current => {
             return AlignStep {
-                steps: vec![push_step(&set)],
+                steps: vec![push_step(&workspace_address(repo_root, &ws), &set)],
                 source_set: set,
                 workspace: ws,
                 op: AlignOp::Push,
@@ -98,6 +121,7 @@ pub fn align_step(
         supply::recipe(
             &set,
             &ws,
+            &workspace_address(repo_root, &ws),
             main_branch,
             recipe_state,
             Purpose::Stop,
@@ -160,9 +184,19 @@ mod tests {
     #[test]
     fn push_step_keeps_cyrillic_and_order() {
         assert_eq!(
-            push_step("Доработки"),
-            r#"unica.run {"op":"push","args":{"sourceSet":"Доработки","force":true},"dryRun":true}"#
+            push_step("repo/Доработки_ws", "Доработки"),
+            r#"unica.run {"workspace":"repo/Доработки_ws","op":"push","args":{"sourceSet":"Доработки","force":true},"dryRun":true}"#
         );
+    }
+
+    #[test]
+    fn workspace_address_lowercases_space_and_keeps_workspace_case() {
+        assert_eq!(
+            workspace_address("C:\\Git\\Smp_OnlineExchange", "СМП_ОнлайнОбменДанными"),
+            "smp_onlineexchange/СМП_ОнлайнОбменДанными"
+        );
+        assert_eq!(workspace_address("R:/x/Repo/", "a/b"), "repo/a/b");
+        assert_eq!(workspace_address("R:\\x\\Repo", "a\\b"), "repo/a/b");
     }
 
     #[test]

@@ -78,6 +78,7 @@ pub struct Repository<'a> {
 pub struct Target<'a> {
     pub key: &'a str,
     pub workspace: &'a str,
+    pub repo_root: &'a str,
     pub is_extension: bool,
 }
 
@@ -242,7 +243,10 @@ fn update_cfg(
     }
     assert_not_busy(&upd.output, "агента")?;
     if target.is_extension && extension_not_found(&upd.output) {
-        let push = unica_step::push_step(target.key);
+        let push = unica_step::push_step(
+            &unica_step::workspace_address(target.repo_root, target.workspace),
+            target.key,
+        );
         return Err(format!(
             "У базі агента немає розширення '{}' — дерево розширення ще не завантажене в базу. Спершу (воркспейс '{}'): {push}, потім той самий виклик з \"dryRun\":false; тоді повторіть.\nПлатформа відповіла: {}",
             target.key, target.workspace, upd.output

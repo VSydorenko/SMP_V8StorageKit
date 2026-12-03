@@ -54,7 +54,7 @@ Describe 'kit sync — крок вирівнювання пам''яті ранн
             Remove-Item -LiteralPath (Join-Path $repo 'Alpha_SMB/cf/src/Ext/ParentConfigurations') -Recurse -Force
             $repo }
         function script:Get-OutLines { param([string]$Text) @($Text -split "`r?`n" | Where-Object { $_.Trim() }) }
-        function script:Get-PushLines { param([string]$Text) @((Get-OutLines $Text) | Where-Object { $_ -like '*unica.run {"op":"push"*' -and $_ -notlike 'next: *' }) }
+        function script:Get-PushLines { param([string]$Text) @((Get-OutLines $Text) | Where-Object { $_ -like '*unica.run {"workspace":"*","op":"push"*' -and $_ -notlike 'next: *' }) }
     }
     BeforeEach {
         $script:MockContent = New-KitFakeConfigurationXml -Name 'Alpha_SMB'
@@ -131,7 +131,7 @@ Describe 'kit sync — крок вирівнювання пам''яті ранн
         $repo = New-SupplyMissingRepo -Name 'next-stop' -WithExtension
         $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true }
         $lines = Get-OutLines $r.Output
-        $r.Output | Should -BeLike '*unica.run {"op":"push","args":{"sourceSet":"Alpha_SMB"*' -Because 'крок надруковано — інакше тест не про ЗУПИНКА'
+        $r.Output | Should -BeLike '*unica.run {"workspace":"*","op":"push","args":{"sourceSet":"Alpha_SMB"*' -Because 'крок надруковано — інакше тест не про ЗУПИНКА'
         @($lines | Where-Object { $_ -like 'next:*' }) | Should -HaveCount 0
         $lines[-1] | Should -BeLike 'ЗУПИНКА: *'
     }
@@ -172,7 +172,7 @@ Describe 'kit sync — крок вирівнювання пам''яті ранн
             $last = (Get-OutLines $r.Output)[-1]
             $last | Should -BeLike 'ЗУПИНКА:*"op":"pull"*supply-marker -Workspace Alpha_SMB -Source base -Apply*'
             $last | Should -Not -BeLike '*"op":"push"*'
-            $r.Output | Should -Not -BeLike '*unica.run {"op":"push"*'
+            $r.Output | Should -Not -BeLike '*unica.run {"workspace":"*","op":"push"*'
             $r.Output | Should -Not -BeLike '*Готово.*'
         }
         It 'виняток після успішного оновлення бази + поставка missing — ЗУПИНКА надрукована останньою, виняток летить далі' {
@@ -182,7 +182,7 @@ Describe 'kit sync — крок вирівнювання пам''яті ранн
             $r = Invoke-KitSyncCli -Kit $script:Kit -Repo $repo -Params @{ Apply = $true } -Separate
             $r.ExitCode | Should -Be 1
             $r.Err | Should -BeLike '*sync: ERROR*ХУК-ВІДХИЛИВ*'
-            $r.Out | Should -Not -BeLike '*unica.run {"op":"push"*'
+            $r.Out | Should -Not -BeLike '*unica.run {"workspace":"*","op":"push"*'
             (Get-OutLines $r.Out)[-1] | Should -BeLike 'ЗУПИНКА:*supply-marker*'
         }
         It 'на гілці задачі: blocked, рецепт «спершу поставка на головній гілці», без pull' {

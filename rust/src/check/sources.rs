@@ -13,6 +13,7 @@ use crate::config::yaml::eq_ci;
 use crate::config::{Context, Level, Source, Truth, is_server_storage_path, mask_storage_path};
 use crate::storage_branch::{self, branch_exists};
 use crate::supply::{self, Purpose, RecipeState, State};
+use crate::unica_step::workspace_address;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -348,6 +349,7 @@ fn supply_checks(c: &mut Collector, ctx: &Context, tag: &str, src: &Source) {
     let recipe = supply::recipe(
         &src.key,
         &src.workspace,
+        &workspace_address(&ctx.repo_root, &src.workspace),
         &ctx.main_branch,
         state,
         Purpose::Check,
