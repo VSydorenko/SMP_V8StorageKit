@@ -668,6 +668,10 @@
 Команду `sync` виконує `kit.exe` без PowerShell (ADR-0027 п. 3). Виклик, вивід і коди виходу ті самі.
 `kit sync` приймає необов'язкові `-PlatformRoot <корінь>` — корінь платформ 1С замість типового `C:\Program Files\1cv8` і `-PlatformRootX86 <корінь>` — корінь платформ x86 замість типового `C:\Program Files (x86)\1cv8`. Виклик без них працює як раніше. Нічого робити не треба.
 
+## 2.0.48 → 2.0.49
+
+`kit env` попереджає (`[!]`, код виходу не змінює), коли плагін superpowers увімкнено в `enabledPlugins` налаштувань Claude Code (user, project, local): процес kit — форк superpowers, обидва разом дублюють процес. Дії: якщо `kit env` показав рядок про superpowers — вимкнути за командою з рядка (`claude plugin disable superpowers@<маркетплейс>`); рішення — власника.
+
 ## 2.0.47 → 2.0.48
 
 Плагін постачає хук `Elicitation`: з `agentBase.autoConfirmOverwrite: true` у `v8storagekit.local.yaml` він сам відповідає «так» на питання Уніки про перезапис бази агента `origin` (умови — `docs/unica-contract.md` F2); типово вимкнено. Дії: за бажання ввімкнути перемикач (закоментований приклад — у `v8storagekit.local.yaml.example`); якщо у `~/.claude/settings.json` є власний хук `Elicitation` для цього питання — прибрати його, двох відповідачів не треба.

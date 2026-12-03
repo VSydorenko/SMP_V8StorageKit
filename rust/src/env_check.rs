@@ -42,6 +42,8 @@ struct Check {
     category: Category,
     ok: bool,
     detail: String,
+    /// Рядок-застереження `[!]`: не відсутня залежність, а зайве на машині.
+    caution: bool,
 }
 
 fn check(name: &str, category: Category, ok: bool, detail: String) -> Check {
@@ -50,7 +52,60 @@ fn check(name: &str, category: Category, ok: bool, detail: String) -> Check {
         category,
         ok,
         detail,
+        caution: false,
     }
+}
+
+/// Повні ключі `enabledPlugins` зі значенням `true`, чий плагін (до `@`) — `plugin`. Нечитабельний JSON чи інша
+/// форма — порожньо: чужий файл `kit env` не валить.
+fn enabled_plugin_keys(text: &str, plugin: &str) -> Vec<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let Some(map) = v.get("enabledPlugins").and_then(|m| m.as_object()) else {
+        return Vec::new();
+    };
+    map.iter()
+        .filter(|(k, val)| val.as_bool() == Some(true) && k.split('@').next() == Some(plugin))
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
+/// Рядок про superpowers, коли плагін увімкнено в налаштуваннях Claude Code (user, project, local): процес kit —
+/// форк superpowers (ADR-0001), дублювання. Кеш без увімкнення — не конфлікт. `claude` не запускається.
+fn superpowers_check(repo_top: Option<&Path>) -> Option<Check> {
+    let home = std::env::var_os("USERPROFILE")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()))
+        .map(PathBuf::from);
+    let mut files: Vec<(&str, PathBuf)> = Vec::new();
+    if let Some(h) = home {
+        files.push(("user", h.join(".claude").join("settings.json")));
+    }
+    if let Some(r) = repo_top {
+        files.push(("project", r.join(".claude").join("settings.json")));
+        files.push(("local", r.join(".claude").join("settings.local.json")));
+    }
+    for (scope, path) in &files {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        if let Some(key) = enabled_plugin_keys(&text, "superpowers").first() {
+            let mut c = check(
+                "Плагін superpowers",
+                Category::Process,
+                false,
+                format!(
+                    "увімкнено ({scope}: {}) — процес розробки дублюється з kit; вимкнути: claude plugin disable {key} (або claude plugin uninstall {key})",
+                    path.display()
+                ),
+            );
+            c.caution = true;
+            return Some(c);
+        }
+    }
+    None
 }
 
 /// Перша пара «число.число» у тексті → мажорна версія (`v22.3.0` → 22).
@@ -260,7 +315,13 @@ fn render(checks: &[Check], hints: &Hints) -> (String, i32) {
         }
         out.push_str(&format!("\n{}:\n", category.title()));
         for c in items {
-            let mark = if c.ok { "[+]" } else { "[-]" };
+            let mark = if c.ok {
+                "[+]"
+            } else if c.caution {
+                "[!]"
+            } else {
+                "[-]"
+            };
             out.push_str(&format!("  {mark} {} — {}\n", c.name, c.detail));
         }
     }
@@ -299,6 +360,7 @@ fn render(checks: &[Check], hints: &Hints) -> (String, i32) {
         for w in &warnings {
             let what = match w.category {
                 Category::Dev => "не прогнати тести цього репозиторію",
+                Category::Process if w.caution => "дублює процес kit (ADR-0001)",
                 Category::Process if w.name.starts_with("gh") => "не працює pr-gate",
                 Category::Process => "не працює скіл visual-companion",
                 Category::Pipeline => "неповне робоче місце",
@@ -370,6 +432,7 @@ pub fn run(opts: &Options) -> Result<i32, String> {
         None
     };
     let installation = unica::installation(&registry, repo_top.as_deref());
+    checks.extend(superpowers_check(repo_top.as_deref()));
     let unica_verdict = unica::unica_verdict(&installation);
     let unica_ok = unica_verdict.level != unica::Level::Error;
     let unica_detail = if installation.installed && installation.path_exists {
@@ -497,6 +560,17 @@ mod tests {
             .nth(1)
             .expect("розділ «Розробка kit»");
         assert!(dev.contains("PowerShell 7+"), "{text}");
+    }
+
+    #[test]
+    fn enabled_plugins_match_by_plugin_name_and_true_only() {
+        let t = r#"{"enabledPlugins":{"superpowers@official":true,"superpowers@other":false,"x@superpowers":true,"superpowers-extra@m":true}}"#;
+        assert_eq!(
+            enabled_plugin_keys(t, "superpowers"),
+            vec!["superpowers@official".to_string()]
+        );
+        assert!(enabled_plugin_keys("{ broken", "superpowers").is_empty());
+        assert!(enabled_plugin_keys(r#"{"enabledPlugins":[1]}"#, "superpowers").is_empty());
     }
 
     #[test]
