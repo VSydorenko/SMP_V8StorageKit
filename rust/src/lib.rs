@@ -19,6 +19,8 @@ pub mod config;
 pub mod dump;
 // `kit doc` і `kit review-pack`: команди процесу (ADR-0027 п. 3).
 pub mod doc;
+// Хук Elicitation плагіна: автовідповідь на питання Уніки про перезапис бази агента (#289).
+pub mod elicitation;
 pub mod env_check;
 pub mod gh;
 pub mod git;

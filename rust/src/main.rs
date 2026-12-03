@@ -13,6 +13,7 @@
 // Приховані підкоманди (не в довідці й не в переліку команд процесу): `source-fingerprint` — запобіжник
 // «бінарник = джерело» (ADR-0014); `session-start` — хук SessionStart плагіна (`hooks/hooks.json`, ADR-0014);
 // `subagent-start` — хук SubagentStart плагіна: специфіка 1С агентам процесу в репозиторіях 1С;
+// `elicitation` — хук Elicitation плагіна: автовідповідь Уніці на питання про перезапис бази агента (#289);
 // `pretool-1c` — хук PreToolUse плагіна: підказка Уніки на текстове читання вихідників 1С (лише підказка).
 
 mod fingerprint;
@@ -21,9 +22,9 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, codex_audit, config, doc, dump, env_check, install_hooks, kit_setup,
-    pr_gate, profile, provision, review_pack, sdd, session_board, session_check, supply_marker,
-    sync, unica, verify,
+    adopt, check, cli, codex_audit, config, doc, dump, elicitation, env_check, install_hooks,
+    kit_setup, pr_gate, profile, provision, review_pack, sdd, session_board, session_check,
+    supply_marker, sync, unica, verify,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -795,6 +796,16 @@ fn main() {
             .ok()
             .and_then(|root| subagent_start::run_stdin(&root));
         if let Some(text) = out {
+            let mut stdout = std::io::stdout().lock();
+            let _ = stdout
+                .write_all(text.as_bytes())
+                .and_then(|_| stdout.flush());
+        }
+        exit(0);
+    }
+    if is_command(&command, elicitation::COMMAND) {
+        // Хук Elicitation: «так» лише за всіх умов (docs/unica-contract.md F2); інакше тиша й код 0 — діалог людині.
+        if let Some(text) = elicitation::run_stdin() {
             let mut stdout = std::io::stdout().lock();
             let _ = stdout
                 .write_all(text.as_bytes())

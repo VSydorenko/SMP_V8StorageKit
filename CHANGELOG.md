@@ -26,6 +26,17 @@
 - Кожна зміна, яку мають побачити споживачі (`skills/`, `agents/`, `hooks/`, `tools/`, `bin/`,
   `.claude-plugin/`), піднімає версію в `plugin.json` і додає запис сюди.
 
+## 2.0.48 — 2026-12-03
+
+### Що змінилось
+
+- Хук `Elicitation` плагіна (`kit.exe elicitation`): з `agentBase.autoConfirmOverwrite: true` у накладці `v8storagekit.local.yaml` сам відповідає «так» на два питання Уніки про перезапис бази агента `origin` (`push` з `force:true`; «Перезаписать базу…», «…разошлись») — лише коли набір оголошено у воркспейсі маніфесту разом з `infobases.origin`. На «разошлись» обирає тільки `overwrite`, `pull` — ніколи; будь-що незнайоме йде людині діалогом. Типово вимкнено; рішення пишуться в `.agents/out/elicitation.log` (#289).
+
+### Чекліст оновлення проєкту
+
+- [ ] За бажання ввімкнути автопідтвердження: додати в `v8storagekit.local.yaml` блок `agentBase:` з `autoConfirmOverwrite: true` (приклад — `templates/v8storagekit.local.yaml.example`).
+- [ ] Прибрати власний хук `Elicitation` для цього питання з `~/.claude/settings.json`, якщо він там є: двох відповідачів не треба.
+
 ## 2.0.47 — 2026-12-03
 
 ### Що змінилось

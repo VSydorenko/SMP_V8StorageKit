@@ -1041,6 +1041,7 @@ mod tests {
                 }],
                 storages: vec![],
                 workspaces: vec![],
+                auto_confirm_overwrite: false,
             };
             let e = protected_paths(Some(&overlay), &[], "ws", None, &[ProtectedKind::DevBase])
                 .unwrap_err();
@@ -1167,6 +1168,7 @@ mod tests {
             }],
             storages: vec![],
             workspaces: vec![],
+            auto_confirm_overwrite: false,
         };
         let b = resolve_agent_base(Some(&human("File=Z:\\інша")), "ws", &project)
             .unwrap()
