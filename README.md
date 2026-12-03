@@ -29,8 +29,8 @@ PR, закриття блоку; форк agent-kit 0.9.1, переписани�
 Потрібно: git, платформа 1С гілки **8.3.27.x**, `gh` для PR у `task-finish`, плагін
 Unica 0.16 з раннером `v8-runner`, який вона постачає (нижчу версію Уніки й відсутній раннер
 `kit check` відхиляє як `error`). Для процесу розробки необов'язкові `gh` (`pr-gate`, скіл `track`)
-і Node 22 (сервер скіла `visual-companion`). PowerShell 7+ і Pester 5+ потрібні лише для розробки самого kit
-(тести, збірка). Перевірити все одразу:
+і Node 22 (сервер скіла `visual-companion`). Команди kit PowerShell не потребують; PowerShell 7+ і Pester 5+ потрібні для розробки самого kit
+(тести, збірка) і для допоміжних скриптів скілів `1c-unica`, `1c-localization`, `1c-shared-core`, `visual-companion`. Перевірити все одразу:
 
     kit env
 
