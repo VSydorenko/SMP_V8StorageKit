@@ -31,8 +31,9 @@ mod session_start;
 mod subagent_start;
 
 use kit::{
-    adopt, check, cli, config, doc, dump, install_hooks, kit_setup, pr_gate, profile, provision,
-    review_pack, runner, sdd, session_board, session_check, supply_marker, unica, verify,
+    adopt, check, cli, config, doc, dump, env_check, install_hooks, kit_setup, pr_gate, profile,
+    provision, review_pack, runner, sdd, session_board, session_check, supply_marker, unica,
+    verify,
 };
 use std::ffi::OsString;
 use std::io::Write;
@@ -94,6 +95,7 @@ fn print_help(root: Option<&Path>) {
     names.push(verify::COMMAND.to_string());
     names.push(dump::COMMAND.to_string());
     names.push(provision::COMMAND.to_string());
+    names.push(env_check::COMMAND.to_string());
     names.sort();
     if !names.is_empty() {
         println!("команди: {}", names.join(", "));
@@ -907,6 +909,9 @@ fn main() {
     if is_command(&command, verify::COMMAND) {
         exit(verify_command(&tokens[1..]));
     }
+    if is_command(&command, env_check::COMMAND) {
+        exit(env_command(&tokens[1..]));
+    }
     if is_command(&command, provision::COMMAND) {
         exit(provision_command(&tokens[1..]));
     }
@@ -1068,4 +1073,39 @@ fn provision_command(args: &[String]) -> i32 {
             .map(PathBuf::from),
     };
     provision::run(&ctx, &opts).unwrap_or_else(|m| fail(NAME, &m, 1))
+}
+
+/// `kit env [-InstalledPluginsPath p] [-RunnerPath p] [-PlatformRoot p]`: перевірка середовища (перенос
+/// `check-environment.ps1`). Коди: 0 — конвеєр запуститься; 1 — не виконано обов'язкову умову; 2 — помилка виклику.
+fn env_command(args: &[String]) -> i32 {
+    const NAME: &str = env_check::COMMAND;
+    let spec = [
+        ("InstalledPluginsPath", cli::Kind::Str),
+        ("RunnerPath", cli::Kind::Str),
+        ("PlatformRoot", cli::Kind::Str),
+    ];
+    let parsed = cli::parse(args, &spec).unwrap_or_else(|cli::UsageError(m)| fail(NAME, &m, 2));
+    if parsed.help {
+        println!(
+            "usage: kit env [-InstalledPluginsPath <реєстр>] [-RunnerPath <раннер>] [-PlatformRoot <корінь платформ>]"
+        );
+        return 0;
+    }
+    if let Some(first) = parsed.positional.first() {
+        fail(
+            NAME,
+            &format!("позиційний токен '{first}': команда приймає лише -Ім'я значення"),
+            2,
+        );
+    }
+    let opts = env_check::Options {
+        installed_plugins_path: str_arg(&parsed, "InstalledPluginsPath").map(PathBuf::from),
+        runner_path: str_arg(&parsed, "RunnerPath")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+        platform_root: str_arg(&parsed, "PlatformRoot")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+    };
+    env_check::run(&opts).unwrap_or_else(|m| fail(NAME, &m, 2))
 }

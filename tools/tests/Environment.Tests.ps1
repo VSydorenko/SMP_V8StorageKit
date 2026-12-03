@@ -1,6 +1,8 @@
 BeforeAll {
     Import-Module "$PSScriptRoot/../lib/Environment.psm1" -Force
     $script:CheckScript = Join-Path $PSScriptRoot '../check-environment.ps1' | Convert-Path
+    # Перевірки середовища виконує kit.exe env (Rust, #254); check-environment.ps1 — тонка обгортка над ним.
+    $script:KitExe = Join-Path $PSScriptRoot '../../bin/kit.exe' | Convert-Path
 
     function script:New-Registry {
         param(
@@ -177,14 +179,14 @@ Describe 'check-environment.ps1: Уніка й раннер — обов''язк
         $script:FakeRunner = (Resolve-Path "$PSScriptRoot/fixtures/runner/v8-runner.cmd").Path
         function script:Invoke-EnvCheck {
             param([string]$Registry, [string]$Runner)
-            $a = @('-NoProfile', '-File', $script:CheckScript, '-InstalledPluginsPath', $Registry)
+            $a = @('env', '-InstalledPluginsPath', $Registry)
             if ($Runner) { $a += @('-RunnerPath', $Runner) }
             # Кодування виводу дочірнього процесу — властивість консолі воркера, а не тесту (його виставляють сусідні файли
             # в тому ж воркері): без явного UTF-8 кирилиця могла прийти OEM-кодуванням, і -BeLike на ній мовчки не збігався.
             $prevEnc = [Console]::OutputEncoding
             try {
                 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-                $out = & pwsh @a 2>&1 | Out-String
+                $out = & $script:KitExe @a 2>&1 | Out-String
                 $code = $LASTEXITCODE
             } finally { [Console]::OutputEncoding = $prevEnc }
             [pscustomobject]@{ ExitCode = $code; Output = $out }
@@ -229,8 +231,8 @@ Describe 'check-environment.ps1: Уніка зі scope project цього реп
     BeforeAll {
         $script:RunInDir = {
             param([string]$Dir, [string]$Registry)
-            $psi = [System.Diagnostics.ProcessStartInfo]::new('pwsh')
-            foreach ($t in @('-NoProfile', '-File', $script:CheckScript, '-InstalledPluginsPath', $Registry)) { $psi.ArgumentList.Add($t) }
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($script:KitExe)
+            foreach ($t in @('env', '-InstalledPluginsPath', $Registry)) { $psi.ArgumentList.Add($t) }
             $psi.WorkingDirectory = $Dir
             $psi.UseShellExecute = $false
             $psi.RedirectStandardOutput = $true
@@ -294,5 +296,55 @@ Describe 'Get-KitUnicaVersionVerdict' {
         $v.Level | Should -Be 'error'
         $v.Message | Should -BeLike '*немає в реєстрі*'
         $v.Message | Should -BeLike '*sync, verify і provision*kit dump працює й без Уніки*'
+    }
+}
+Describe 'kit env: платформа, git, Pester, інструменти процесу, обгортка' {
+    BeforeAll {
+        Import-Module (Resolve-Path "$PSScriptRoot/fixtures/KitFixtures.psm1").Path -Force
+        $script:FakeRunner2 = (Resolve-Path "$PSScriptRoot/fixtures/runner/v8-runner.cmd").Path
+        function script:Invoke-Env {
+            param([string[]]$More = @())
+            $a = @('env', '-InstalledPluginsPath', (New-KitFakeUnicaRegistry -Version '0.16.0'), '-RunnerPath', $script:FakeRunner2) + $More
+            $prevEnc = [Console]::OutputEncoding
+            try {
+                [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+                $out = & $script:KitExe @a 2>&1 | Out-String
+                $code = $LASTEXITCODE
+            } finally { [Console]::OutputEncoding = $prevEnc }
+            [pscustomobject]@{ ExitCode = $code; Output = $out }
+        }
+    }
+
+    It 'платформа: корінь із 8.3.27.x — [+] зі шляхом' {
+        $root = Join-Path $TestDrive 'plat-ok'
+        $exe = Join-Path $root '8.3.27.1644/bin/1cv8.exe'
+        New-Item -ItemType Directory -Path (Split-Path $exe) -Force | Out-Null
+        Set-Content -LiteralPath $exe -Value 'x'
+        $r = Invoke-Env -More @('-PlatformRoot', $root)
+        $r.Output | Should -BeLike '*[[]+] Платформа 1С 8.3.27.x — *1cv8.exe*' -Because $r.Output
+    }
+
+    It 'платформи немає — блокер [-] у категорії «Конвеєр», код 1, жодного рядка про powershell-yaml' {
+        $r = Invoke-Env -More @('-PlatformRoot', (Join-Path $TestDrive 'plat-none'))
+        $r.ExitCode | Should -Be 1 -Because $r.Output
+        $r.Output | Should -BeLike '*[[]-] Платформа 1С 8.3.27.x — Платформу 1С гілки 8.3.27.x не знайдено*'
+        $r.Output | Should -BeLike '*Конвеєр запустити не вийде: не виконано*'
+        $r.Output | Should -Not -BeLike '*powershell-yaml*'
+    }
+
+    It 'три категорії у звіті; git ≥ 2.38 і Pester 5+ на цій машині — [+]; gh і Node — у «Процес»' {
+        $r = Invoke-Env -More @('-PlatformRoot', (Join-Path $TestDrive 'plat-none'))
+        $r.Output | Should -BeLike '*Середовище v8storagekit*Конвеєр:*Процес:*Розробка kit:*' -Because $r.Output
+        $r.Output | Should -BeLike '*[[]+] PowerShell 7+ — *' -Because $r.Output
+        $r.Output | Should -BeLike '*[[]+] git ≥ 2.38 — git version*' -Because $r.Output
+        $r.Output | Should -BeLike '*[[]+] Pester 5+ — версія *' -Because $r.Output
+        $r.Output | Should -BeLike '*Процес:*gh (GitHub CLI) — *Node 22+ — *Розробка kit:*' -Because $r.Output
+    }
+
+    It 'обгортка check-environment.ps1 віддає вивід kit.exe env' {
+        $r = & pwsh -NoProfile -File $script:CheckScript -InstalledPluginsPath (New-KitFakeUnicaRegistry -Version '0.16.0') -RunnerPath $script:FakeRunner2 2>&1 | Out-String
+        $LASTEXITCODE | Should -BeIn @(0, 1) -Because $r
+        $r | Should -BeLike '*Середовище v8storagekit*Конвеєр:*' -Because $r
+        $r | Should -BeLike '*[[]+] Плагін unica 0.16*' -Because $r
     }
 }

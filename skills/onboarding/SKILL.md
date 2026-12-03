@@ -29,7 +29,7 @@ storage-verify. Усе — з кореня репозиторію-спожива
 
 1. Корінь: `git rev-parse --show-toplevel` збігається з поточною текою; інакше перейти в корінь.
 2. Середовище: `pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/tools/check-environment.ps1"` — усі рядки
-   категорії «Конвеєр» мають бути `[+]` (PowerShell 7, git, платформа 8.3.27.x, модуль `powershell-yaml`).
+   категорії «Конвеєр» мають бути `[+]` (PowerShell 7, git, платформа 8.3.27.x, плагін unica з раннером).
 3. Процес: `kit-setup -DryRun` (лише читання) — звіт про файли й дозволи, розділи `Kit version` (розрив
    версії й кроки оновлення) і `Obsolete names`: `references/process.md`, розділ 1. **Запиши версію плагіна, яку друкує `kit-setup`:** на
    застосуванні вона має бути та сама (розділ 4).
