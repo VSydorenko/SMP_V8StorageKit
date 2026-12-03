@@ -42,8 +42,6 @@ pub struct Options {
     pub from_version: Option<i64>,
     pub from_latest: bool,
     pub merge_into: Option<String>,
-    pub dump_platform: Option<String>,
-    pub for_version: Option<i64>,
     pub skip_version: Option<i64>,
     /// Шлях до раннера Уніки; порожній — із реєстру плагінів.
     pub runner_path: Option<PathBuf>,
@@ -181,38 +179,23 @@ pub fn dump_stop_message(s: &DumpStop, installed: &Result<Vec<Installed>, String
         }
     }
     if let Some(p) = s.pending_skip {
-        // Пропуск N активний і коміту ще не було — команди для N+1 відхилила б перевірка -ForVersion/-SkipVersion.
+        // Пропуск N активний і коміту ще не було — пропуск двох версій одного прогону не підтримується.
         lines.push(format!(
-            "Пропуск версії {p} активний, але версія {n} у цьому ж прогоні теж не вивантажується: поєднання пропуску {p} з вивантаженням іншою платформою чи з пропуском {n} у 1.3.1 не підтримується."
+            "Пропуск версії {p} активний, але версія {n} у цьому ж прогоні теж не вивантажується: пропуск {p} разом із пропуском {n} у 1.3.1 не підтримується."
         ));
         lines.push(format!(
             "Пропуск версії {p} не відбувся (коміту з Storage-Skipped немає); дзеркало лишилось на версії {}. Рішення — за людиною.",
             s.last_committed.map(|l| l.to_string()).unwrap_or_default()
         ));
-        return lines.join("\n");
-    }
-    let mut others: Vec<&str> = Vec::new();
-    if let Ok(list) = installed {
-        for p in list {
-            if !eq_ci(&p.version, &main_ver) && !others.contains(&p.version.as_str()) {
-                others.push(&p.version);
-            }
-        }
-    }
-    if !others.is_empty() {
-        lines.push("Вивантажити цю версію іншою платформою (зі згоди людини):".to_string());
-        for o in others {
-            lines.push(format!(
-                "  kit sync -RepoRoot . -Source {key} -Apply -DumpPlatform {o} -ForVersion {n}"
-            ));
-        }
-    } else if installed.is_ok() {
-        lines.push(
-            "Інших платформ в оточенні немає — встановіть іншу версію або пропустіть версію."
-                .to_string(),
+        return lines.join(
+            "
+",
         );
     }
-    lines.push("Якщо жодна платформа не вивантажує — пропустити версію явно:".to_string());
+    lines.push(
+        "Якщо основна платформа не вивантажує — пропустити версію явно (рішення людини):"
+            .to_string(),
+    );
     lines.push(format!(
         "  kit sync -RepoRoot . -Source {key} -Apply -SkipVersion {n}"
     ));
@@ -233,11 +216,9 @@ struct Run<'a> {
     root: PathBuf,
     roots: Roots,
     into: String,
-    has_for: bool,
     has_skip: bool,
     runner: Option<PathBuf>,
     platform_by_ws: HashMap<String, PathBuf>,
-    main_platform_version: Option<String>,
     authors: AuthorMap,
 }
 
@@ -304,7 +285,7 @@ pub fn run(ctx: &Context, opts: &Options) -> Result<i32, String> {
 type Prepared<'a> = Option<(Vec<&'a Source>, Run<'a>)>;
 
 /// Усе до першого джерела: перевірки параметрів (безкоштовні, ДО звернення до джерел чи платформи), вибір джерел,
-/// основна платформа для `-DumpPlatform`, fetch, попередження, мапінг авторів. Помилка тут — без підсумку.
+/// fetch, попередження, мапінг авторів. Помилка тут — без підсумку.
 fn prepare<'a>(ctx: &'a Context, opts: &'a Options) -> Result<Prepared<'a>, String> {
     if opts.from_version.is_some() && opts.from_latest {
         return Err("Параметри -FromVersion і -FromLatest взаємовиключні — вкажіть лише один спосіб визначити початкову версію першого реплею.".to_string());
@@ -316,23 +297,7 @@ fn prepare<'a>(ctx: &'a Context, opts: &'a Options) -> Result<Prepared<'a>, Stri
             "Значення -FromVersion має бути додатним номером версії сховища, отримано: {f}."
         ));
     }
-    let dump_platform = opts
-        .dump_platform
-        .as_deref()
-        .filter(|d| !d.trim().is_empty());
-    let has_dump = dump_platform.is_some();
-    let has_for = opts.for_version.is_some();
     let has_skip = opts.skip_version.is_some();
-    if has_dump != has_for {
-        return Err("Параметри -DumpPlatform і -ForVersion вживаються лише разом: платформа і версія, яку вона вивантажує.".to_string());
-    }
-    if let Some(f) = opts.for_version
-        && f <= 0
-    {
-        return Err(format!(
-            "Значення -ForVersion має бути додатним номером версії сховища, отримано: {f}."
-        ));
-    }
     if let Some(s) = opts.skip_version
         && s <= 0
     {
@@ -340,12 +305,11 @@ fn prepare<'a>(ctx: &'a Context, opts: &'a Options) -> Result<Prepared<'a>, Stri
             "Значення -SkipVersion має бути додатним номером версії сховища, отримано: {s}."
         ));
     }
-    if has_skip && has_dump {
-        return Err("Параметри -SkipVersion і -DumpPlatform/-ForVersion взаємовиключні: версію або вивантажує інша платформа, або її пропущено.".to_string());
-    }
     let source_arg = opts.source.as_deref().filter(|s| !s.is_empty());
-    if (has_dump || has_skip) && source_arg.is_none() {
-        return Err("Параметри -DumpPlatform/-ForVersion і -SkipVersion діють на одне джерело — вкажіть -Source <ключ>.".to_string());
+    if has_skip && source_arg.is_none() {
+        return Err(
+            "Параметр -SkipVersion діє на одне джерело — вкажіть -Source <ключ>.".to_string(),
+        );
     }
 
     let root = PathBuf::from(&ctx.repo_root);
@@ -374,12 +338,6 @@ fn prepare<'a>(ctx: &'a Context, opts: &'a Options) -> Result<Prepared<'a>, Stri
                 src.key, src.type_name
             ));
         }
-        if has_dump && src.type_name != "CONFIGURATION" {
-            return Err(format!(
-                "-DumpPlatform для розширення '{}' не підтримується в 1.3.1: вивантаження іншою платформою — лише для основної конфігурації.",
-                src.key
-            ));
-        }
     }
 
     let mut run = Run {
@@ -388,46 +346,11 @@ fn prepare<'a>(ctx: &'a Context, opts: &'a Options) -> Result<Prepared<'a>, Stri
         root: root.clone(),
         roots: Roots::new(opts.platform_root.clone(), opts.platform_root_x86.clone()),
         into,
-        has_for,
         has_skip,
         runner: opts.runner_path.clone(),
         platform_by_ws: HashMap::new(),
-        main_platform_version: None,
         authors: AuthorMap::new(),
     };
-
-    if let Some(dp) = dump_platform {
-        // «Основна платформа» для -DumpPlatform — платформа раннера воркспейсу єдиного джерела.
-        let runner = run.runner_exe()?;
-        let installed = platform::installed_for_dump(&run.roots, Some(dp)).unwrap_or_default();
-        let dump_ws = ctx
-            .workspaces
-            .iter()
-            .find(|w| eq_ci(&w.path, &sources[0].workspace))
-            .ok_or_else(|| {
-                format!(
-                    "Воркспейсу '{}' немає в контексті маніфесту — джерело '{}' нікуди не прив'язане.",
-                    sources[0].workspace, sources[0].key
-                )
-            })?;
-        let main_path = agent_platform(&runner, &dump_ws.project.directory)?;
-        run.platform_by_ws
-            .insert(dump_ws.path.to_lowercase(), main_path.clone());
-        let main_text = main_path.display().to_string();
-        if !installed.iter().any(|p| eq_ci(&p.version, dp)) {
-            return Err(format!(
-                "Платформи {dp} в оточенні немає.\nВстановлені платформи:\n{}",
-                format_platform_list(&installed, &main_text).join("\n")
-            ));
-        }
-        let main_version = platform_version_from_path(&main_path);
-        if eq_ci(dp, &main_version) {
-            return Err(format!(
-                "-DumpPlatform {dp} — це і є основна платформа: вона цю версію й не вивантажила. Оберіть іншу встановлену платформу."
-            ));
-        }
-        run.main_platform_version = Some(main_version);
-    }
 
     // Fetch нічого не змінює, а без нього дзеркало, що відстало від origin, читається як «сховище попереду».
     // Недоступна мережа чи відсутній remote — попередження: репозиторій без origin легальний.
@@ -722,18 +645,13 @@ impl Run<'_> {
 
         let mut skip_show: Option<VersionRecord> = None;
         let max_n = usize::try_from(opts.max_versions).unwrap_or(0);
-        let pending: Vec<VersionRecord> = if self.has_for || self.has_skip {
-            // І -ForVersion, і -SkipVersion — лише для ПЕРШОЇ неперенесеної версії, тож дивимось на перелік без
+        let pending: Vec<VersionRecord> = if self.has_skip {
+            // -SkipVersion — лише для ПЕРШОЇ неперенесеної версії, тож дивимось на перелік без
             // -MaxVersions. Усі зупинки — до першого UpdateCfg і до перевірки авторів.
             let pending_all =
                 mirror::pending_versions(&all, last, 0, opts.from_version, opts.from_latest)?;
-            let (opt_name, wanted) = match (opts.for_version, opts.skip_version) {
-                (Some(f), _) => (format!("-ForVersion {f}"), f),
-                (None, s) => (
-                    format!("-SkipVersion {}", s.unwrap_or_default()),
-                    s.unwrap_or_default(),
-                ),
-            };
+            let wanted = opts.skip_version.unwrap_or_default();
+            let opt_name = format!("-SkipVersion {wanted}");
             if pending_all.is_empty() {
                 return Err(format!(
                     "{opt_name}: неперенесених версій немає — застосувати нічого."
@@ -741,7 +659,7 @@ impl Run<'_> {
             }
             if pending_all[0].version != wanted {
                 return Err(format!(
-                    "{opt_name}: це не перша неперенесена версія — вона {}. Версію можна вивантажити іншою платформою чи пропустити лише тоді, коли вона наступна в черзі дзеркала.",
+                    "{opt_name}: це не перша неперенесена версія — вона {}. Версію можна пропустити лише тоді, коли вона наступна в черзі дзеркала.",
                     pending_all[0].version
                 ));
             }
@@ -852,11 +770,6 @@ impl Run<'_> {
                 .unwrap_or_else(|| format!("Версія сховища {}", v.version));
             let mark = if is_skipped {
                 "  ← буде пропущено".to_string()
-            } else if opts.for_version == Some(v.version) {
-                format!(
-                    "  ← платформою {}",
-                    opts.dump_platform.clone().unwrap_or_default()
-                )
             } else {
                 String::new()
             };
@@ -874,20 +787,16 @@ impl Run<'_> {
             return Ok(());
         }
 
-        // Шлях обраної платформи — до worktree й до першого UpdateCfg: відсутня платформа зупиняє дешево.
-        let alt_v8 = mirror_alt(&self.roots, opts)?;
         let wt = mirror::new_worktree(&root, &branch, &work_dir.join("wt"))?;
         let mut shifted = false;
         let outcome = self.apply_source(
             src,
             &ApplyCtx {
                 wt: &wt,
-                work_dir: &work_dir,
                 branch: &branch,
                 pending: &pending,
                 last,
                 v8_path: &v8_path,
-                alt_v8: alt_v8.as_deref(),
                 designer_ib: &ib_switch,
                 ib_user: &ib_user,
                 ib_password: &ib_password,
@@ -968,69 +877,48 @@ impl Run<'_> {
             let target_dir = c.wt.path.join(&src.repo_path);
             // Від цього місця база агента може тримати версію сховища (UpdateCfg усередині виклику).
             *shifted = true;
-            let mut dump_platform: Option<&str> = None;
-            let mut main_platform: Option<&str> = None;
-            if self.has_for && opts.for_version == Some(v.version) {
-                let alt = c.alt_v8.ok_or_else(|| {
-                    "Шлях обраної платформи не визначено (внутрішня помилка).".to_string()
-                })?;
-                platform::checkout_version_via_platform(
-                    &designer,
-                    c.repo,
-                    c.target,
-                    ver,
-                    &target_dir,
-                    &c.wt.path,
-                    c.work_dir,
-                    alt,
-                    root,
-                )?;
-                dump_platform = opts.dump_platform.as_deref();
-                main_platform = self.main_platform_version.as_deref();
-            } else {
-                match platform::checkout_version(
-                    &designer,
-                    c.repo,
-                    c.target,
-                    ver,
-                    &target_dir,
-                    &c.wt.path,
-                    root,
-                ) {
-                    Ok(_) => {}
-                    Err(CheckoutError::Other(m)) => return Err(m),
-                    // Основна платформа не вивантажила версію ПІСЛЯ успішного UpdateCfg: текст із виходами;
-                    // worktree прибере викликач, коміти попередніх версій лишаються.
-                    Err(CheckoutError::DumpFailed {
-                        version,
-                        platform_path,
-                        output,
-                    }) => {
-                        let last_committed = done
-                            .last()
-                            .map(|d| u64::try_from(*d).unwrap_or_default())
-                            .or(c.last);
-                        let pending_skip = if self.has_skip && !skip_noted {
-                            opts.skip_version
-                        } else {
-                            None
-                        };
-                        let branch = src.branch.clone().unwrap_or_default();
-                        let installed: Result<Vec<Installed>, String> =
-                            Ok(platform::installed_platforms(&self.roots));
-                        return Err(dump_stop_message(
-                            &DumpStop {
-                                key: &src.key,
-                                branch: &branch,
-                                version,
-                                main_path: &platform_path,
-                                output: &output,
-                                last_committed,
-                                pending_skip,
-                            },
-                            &installed,
-                        ));
-                    }
+            match platform::checkout_version(
+                &designer,
+                c.repo,
+                c.target,
+                ver,
+                &target_dir,
+                &c.wt.path,
+                root,
+            ) {
+                Ok(_) => {}
+                Err(CheckoutError::Other(m)) => return Err(m),
+                // Основна платформа не вивантажила версію ПІСЛЯ успішного UpdateCfg: текст із виходами;
+                // worktree прибере викликач, коміти попередніх версій лишаються.
+                Err(CheckoutError::DumpFailed {
+                    version,
+                    platform_path,
+                    output,
+                }) => {
+                    let last_committed = done
+                        .last()
+                        .map(|d| u64::try_from(*d).unwrap_or_default())
+                        .or(c.last);
+                    let pending_skip = if self.has_skip && !skip_noted {
+                        opts.skip_version
+                    } else {
+                        None
+                    };
+                    let branch = src.branch.clone().unwrap_or_default();
+                    let installed: Result<Vec<Installed>, String> =
+                        Ok(platform::installed_platforms(&self.roots));
+                    return Err(dump_stop_message(
+                        &DumpStop {
+                            key: &src.key,
+                            branch: &branch,
+                            version,
+                            main_path: &platform_path,
+                            output: &output,
+                            last_committed,
+                            pending_skip,
+                        },
+                        &installed,
+                    ));
                 }
             }
             let mut skipped: Vec<i64> = Vec::new();
@@ -1038,14 +926,7 @@ impl Run<'_> {
                 skipped.push(opts.skip_version.unwrap_or_default());
                 skip_noted = true;
             }
-            let message = mirror::commit_message(
-                v,
-                &src.key,
-                &src.type_name,
-                dump_platform,
-                main_platform,
-                &skipped,
-            );
+            let message = mirror::commit_message(v, &src.key, &src.type_name, &skipped);
             let stamp = v.timestamp;
             let empty =
                 mirror::write_version(&c.wt.path, &src.repo_path, &message, &author, &stamp, root)?;
@@ -1058,24 +939,12 @@ impl Run<'_> {
     }
 }
 
-fn mirror_alt(roots: &Roots, opts: &Options) -> Result<Option<PathBuf>, String> {
-    platform::alt_platform_path(
-        roots,
-        opts.dump_platform
-            .as_deref()
-            .filter(|d| !d.trim().is_empty()),
-        opts.apply,
-    )
-}
-
 struct ApplyCtx<'a> {
     wt: &'a mirror::Worktree,
-    work_dir: &'a Path,
     branch: &'a str,
     pending: &'a [VersionRecord],
     last: Option<u64>,
     v8_path: &'a Path,
-    alt_v8: Option<&'a Path>,
     designer_ib: &'a str,
     ib_user: &'a str,
     ib_password: &'a str,
@@ -1108,7 +977,7 @@ mod tests {
         }
     }
 
-    // Збій переліку платформ не ховає відповіді платформи й не обіцяє «Інших платформ немає».
+    // Збій переліку платформ не ховає відповіді платформи.
     #[test]
     fn list_failure_keeps_the_platform_answer_and_the_exits() {
         let text = dump_stop_message(&stop(None), &Err("диск зник".to_string()));
@@ -1121,12 +990,11 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("Встановлені платформи:"), "{text}");
-        assert!(!text.contains("Інших платформ в оточенні немає"), "{text}");
         assert!(text.contains("-SkipVersion 7"), "{text}");
     }
 
     #[test]
-    fn another_installed_platform_is_offered_and_the_main_one_is_marked() {
+    fn the_main_platform_is_marked_and_no_other_platform_is_offered() {
         let list = Ok(vec![
             platform("8.3.27.1644", "x64"),
             platform("8.3.25.1445", "x64"),
@@ -1136,11 +1004,8 @@ mod tests {
             text.contains("  x64: 8.3.27.1644 (основна), 8.3.25.1445"),
             "{text}"
         );
-        assert!(
-            text.contains("-DumpPlatform 8.3.25.1445 -ForVersion 7"),
-            "{text}"
-        );
-        let alone = dump_stop_message(&stop(None), &Ok(vec![platform("8.3.27.1644", "x64")]));
-        assert!(alone.contains("Інших платформ в оточенні немає"), "{alone}");
+        assert!(!text.contains("-DumpPlatform"), "{text}");
+        assert!(!text.contains("-ForVersion"), "{text}");
+        assert!(text.contains("-SkipVersion 7"), "{text}");
     }
 }

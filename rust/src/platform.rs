@@ -13,7 +13,7 @@
 // тексти зупинок. Аргументи йдуть ОДНИМ рядком (`raw_arg`), як `Start-Process -ArgumentList` у PowerShell, а вивід
 // платформи читається з файла `/Out`. Пароль нікуди не друкується: ні в зупинках, ні в журналі.
 
-use crate::path_safety::{assert_build_path, assert_safe_work_path, remove_directory};
+use crate::path_safety::{assert_build_path, remove_directory};
 use crate::unica_step;
 use std::fs;
 use std::os::windows::fs::MetadataExt;
@@ -455,26 +455,6 @@ pub fn installed_platforms(roots: &Roots) -> Vec<Installed> {
     found
 }
 
-/// `Get-V8Path -Version`: точний збіг версії в будь-якому корені, x64 першим.
-pub fn platform_for_version(roots: &Roots, version: &str) -> Result<PathBuf, String> {
-    let installed = installed_platforms(roots);
-    if let Some(p) = installed.iter().find(|p| p.version == version) {
-        return Ok(p.path.clone());
-    }
-    let have: Vec<String> = installed
-        .iter()
-        .map(|p| format!("{} ({})", p.version, p.arch))
-        .collect();
-    Err(format!(
-        "Платформи {version} в оточенні немає. Встановлено: {}.",
-        if have.is_empty() {
-            "жодної".to_string()
-        } else {
-            have.join(", ")
-        }
-    ))
-}
-
 /// `Get-StorageVersions`, платформний крок: звіт сховища в MXL-файл `report_path` (його читає `storage_report`).
 /// Помилка — відмова автентифікації у сховищі чи будь-який інший збій побудови звіту.
 pub fn storage_report(
@@ -577,224 +557,14 @@ pub fn create_file_infobase(
     Ok(())
 }
 
-/// `New-V8FileInfobase` (без `-NoReplace`): файлова ІБ за `path`, наявна тека спершу стирається. Межа — `must_be_under`.
-pub fn create_file_infobase_replacing(
-    v8_path: &Path,
-    path: &Path,
-    must_be_under: &Path,
-    repo_root: &Path,
-    owned_root: Option<&Path>,
-) -> Result<(), String> {
-    assert_safe_work_path(path, must_be_under, repo_root, owned_root, "Path інфобази")?;
-    remove_directory(path)?;
-    fs::create_dir_all(path).map_err(|e| format!("'{}': {e}", path.display()))?;
-    let log = path.join("create.log");
-    let line = format!(
-        "CREATEINFOBASE File=\"{}\"; /DisableStartupDialogs /Out \"{}\"",
-        path.display(),
-        log.display()
-    );
-    let status = platform_command(v8_path, &line)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| {
-            format!(
-                "Платформа {} ({EXE_NAME}) не запустилась: {e}",
-                v8_path.display()
-            )
-        })?;
-    let msg = match fs::read(&log) {
-        Ok(bytes) => {
-            let _ = fs::remove_file(&log);
-            String::from_utf8_lossy(&bytes)
-                .trim_start_matches('\u{feff}')
-                .trim()
-                .to_string()
-        }
-        Err(_) => String::new(),
-    };
-    assert_no_license_problem(&msg)?;
-    if status.code() != Some(0) {
-        return Err(format!(
-            "Не вдалося створити файлову ІБ у {} : {msg}",
-            path.display()
-        ));
-    }
-    Ok(())
-}
-
-/// Перелік платформ, потрібний лише для `-DumpPlatform`: без нього перелік не питається взагалі.
-pub fn installed_for_dump(roots: &Roots, dump_platform: Option<&str>) -> Option<Vec<Installed>> {
-    dump_platform.map(|_| installed_platforms(roots))
-}
-
-/// Шлях обраної платформи — лише з `-DumpPlatform` і лише з `-Apply`: у прев'ю обрана платформа не потрібна й не
-/// шукається (відсутня платформа в прев'ю не зупиняє).
-pub fn alt_platform_path(
-    roots: &Roots,
-    dump_platform: Option<&str>,
-    apply: bool,
-) -> Result<Option<PathBuf>, String> {
-    match (dump_platform, apply) {
-        (Some(v), true) => platform_for_version(roots, v).map(Some),
-        _ => Ok(None),
-    }
-}
-
 /// `Test-KitExtensionNotFound` для викликачів поза модулем.
 pub fn is_extension_not_found(output: &str) -> bool {
     extension_not_found(output)
 }
 
-/// `Invoke-KitStorageCheckoutViaPlatform`: основна платформа робить UpdateCfg і `/DumpCfg` у базі агента, обрана —
-/// `/LoadCfg` того `.cf` у власну тимчасову ІБ `<work_dir>\alt-ib` і `/DumpConfigToFiles`. Лише CONFIGURATION.
-/// Обрана платформа не торкається ні бази агента, ні аргументів сховища.
-#[allow(clippy::too_many_arguments)]
-pub fn checkout_version_via_platform(
-    d: &Designer,
-    repo: &Repository,
-    target: &Target,
-    version: u64,
-    target_dir: &Path,
-    must_be_under: &Path,
-    work_dir: &Path,
-    alt_v8_path: &Path,
-    repo_root: &Path,
-) -> Result<usize, String> {
-    if target.is_extension {
-        return Err(format!(
-            "Вивантаження іншою платформою для EXTENSION не підтримується в 1.3.1 (джерело '{}').",
-            target.key
-        ));
-    }
-    update_cfg(d, repo, target, version)?;
-
-    let cf = work_dir.join(format!("v{version}.cf"));
-    assert_build_path(
-        &cf,
-        work_dir,
-        repo_root,
-        &format!("файл .cf версії {version}"),
-    )?;
-    fs::create_dir_all(work_dir).map_err(|e| format!("'{}': {e}", work_dir.display()))?;
-    if cf.exists() {
-        fs::remove_file(&cf).map_err(|e| format!("'{}': {e}", cf.display()))?;
-    }
-    let main_path = d.v8_path.display().to_string();
-    let dump_cf = run_designer(d, &[format!("/DumpCfg \"{}\"", cf.display())])?;
-    if dump_cf.exit_code != 0 {
-        assert_not_busy(&dump_cf.output, "агента")?;
-        return Err(format!(
-            "Крок DumpCfg основної платформи ({main_path}) для версії {version} не вдався: {}",
-            dump_cf.output
-        ));
-    }
-    if !cf.is_file() {
-        return Err(format!(
-            "Крок DumpCfg основної платформи ({main_path}) для версії {version} не створив файл {}, хоча повернув код 0: {}",
-            cf.display(),
-            dump_cf.output
-        ));
-    }
-
-    let alt_ib = work_dir.join("alt-ib");
-    assert_build_path(
-        &alt_ib,
-        work_dir,
-        repo_root,
-        "тимчасова ІБ обраної платформи",
-    )?;
-    let build = repo_root.join("build");
-    create_file_infobase_replacing(alt_v8_path, &alt_ib, work_dir, repo_root, Some(&build))?;
-    let alt_switch = format!("/F \"{}\"", alt_ib.display());
-    let alt = Designer {
-        v8_path: alt_v8_path,
-        ib_switch: &alt_switch,
-        user: "",
-        password: "",
-    };
-    let alt_name = alt_v8_path.display().to_string();
-    let load = run_designer(&alt, &[format!("/LoadCfg \"{}\"", cf.display())])?;
-    if load.exit_code != 0 {
-        return Err(format!(
-            "Крок LoadCfg платформи {alt_name} для версії {version} не вдався: {}",
-            load.output
-        ));
-    }
-
-    assert_build_path(
-        target_dir,
-        must_be_under,
-        repo_root,
-        &format!("тека дампу версії {version}"),
-    )?;
-    remove_directory(target_dir)?;
-    fs::create_dir_all(target_dir).map_err(|e| format!("'{}': {e}", target_dir.display()))?;
-    let dump = run_designer(
-        &alt,
-        &[format!("/DumpConfigToFiles \"{}\"", target_dir.display())],
-    )?;
-    if dump.exit_code != 0 {
-        return Err(format!(
-            "Крок DumpConfigToFiles платформи {alt_name} для версії {version} не вдався: {}",
-            dump.output
-        ));
-    }
-    for junk in PLATFORM_JUNK {
-        let _ = fs::remove_file(target_dir.join(junk));
-    }
-
-    // Проміжні .cf і тимчасова ІБ своє відслужили; прибирання непринципове — лише попередження (шлях alt-ib
-    // перевірено вище в цій же функції).
-    if let Err(e) = fs::remove_file(&cf) {
-        eprintln!(
-            "ПОПЕРЕДЖЕННЯ: Не вдалося прибрати {} після вивантаження версії {version} (прибере наступний прогін): {e}",
-            cf.display()
-        );
-    }
-    if let Err(e) = remove_directory(&alt_ib) {
-        eprintln!(
-            "ПОПЕРЕДЖЕННЯ: Не вдалося прибрати {} після вивантаження версії {version} (прибере наступний прогін): {e}",
-            alt_ib.display()
-        );
-    }
-    count_files(target_dir)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // Перелік платформ і шлях обраної платформи не питаються, поки їх не просили (шпигуни `Get-KitInstalledPlatforms`
-    // і `Get-V8Path` з Pester-версії).
-    #[test]
-    fn platforms_are_not_consulted_without_dump_platform() {
-        let dir = std::env::temp_dir().join(format!("kit-sync-roots-{}", std::process::id()));
-        let bin = dir.join("8.3.25.1445").join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::write(bin.join(EXE_NAME), b"").unwrap();
-        let roots = Roots::new(Some(dir.clone()), Some(dir.join("немає-x86")));
-        assert!(installed_for_dump(&roots, None).is_none());
-        assert_eq!(
-            installed_for_dump(&roots, Some("8.3.25.1445"))
-                .unwrap()
-                .len(),
-            1
-        );
-        // Без -Apply обрана платформа не шукається: відсутня платформа в прев'ю не зупиняє.
-        assert!(
-            alt_platform_path(&roots, Some("8.9.9.9"), false)
-                .unwrap()
-                .is_none()
-        );
-        assert!(alt_platform_path(&roots, None, true).unwrap().is_none());
-        let e = alt_platform_path(&roots, Some("8.9.9.9"), true).unwrap_err();
-        assert!(e.starts_with("Платформи 8.9.9.9 в оточенні немає."), "{e}");
-        let found = alt_platform_path(&roots, Some("8.3.25.1445"), true).unwrap();
-        assert!(found.unwrap().ends_with(Path::new("bin").join(EXE_NAME)));
-    }
 
     #[test]
     fn license_words_stop_in_any_language_and_case() {

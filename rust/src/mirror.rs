@@ -135,8 +135,6 @@ pub fn commit_message(
     v: &VersionRecord,
     source_key: &str,
     source_type: &str,
-    dump_platform: Option<&str>,
-    main_platform: Option<&str>,
     skipped: &[i64],
 ) -> String {
     let lines: Vec<String> = v
@@ -167,14 +165,8 @@ pub fn commit_message(
         out.push(String::new());
         out.extend(body.into_iter().cloned());
     }
-    if dump_platform.is_some() || !skipped.is_empty() {
+    if !skipped.is_empty() {
         out.push(String::new());
-        if let Some(p) = dump_platform {
-            out.push(format!(
-                "вивантажено платформою {p} за рішенням людини; основна платформа — {}",
-                main_platform.unwrap_or("")
-            ));
-        }
         for n in skipped {
             out.push(format!(
                 "версію {n} пропущено: жодна платформа не вивантажує"
@@ -193,9 +185,6 @@ pub fn commit_message(
         out.push(format!("{key}: {}", v.config_version));
     }
     out.push(format!("Storage-User: {}", v.user));
-    if let Some(p) = dump_platform {
-        out.push(format!("Storage-Dump-Platform: {p}"));
-    }
     for n in skipped {
         out.push(format!("Storage-Skipped: {n}"));
     }
