@@ -10,6 +10,7 @@ use kit::config::manifest::read_manifest;
 use kit::config::overlay::read_overlay;
 use kit::config::yaml::{Emptiness, read_yaml};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const MARKER: &str = "ZQMRK7";
@@ -103,31 +104,36 @@ fn laughs(depth: usize) -> String {
     text
 }
 
-/// Запускає префлайт (API крейта) у потоці з великим стеком, чекає не довше `ceiling`; повертає (код, JSON, stderr) або
-/// `None` на зависанні. Паніка потоку — код 101 і текст паніки в stderr: така перевірка червоніє, коли розбір панікує.
-fn run_with_ceiling(
-    dir: &Path,
-    mode: &str,
-    ceiling: Duration,
-) -> Option<(Option<i32>, String, String)> {
-    let mode = kit::config::Mode::parse(mode).expect("режим");
-    let dir = dir.to_path_buf();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(move || {
-            let json = kit::config::preflight::report_json(&dir, mode, None, None, &[]).to_string();
-            let _ = tx.send(json);
-        })
+/// Запускає справжній `kit.exe check` (головний потік, типовий стек) і чекає не довше `ceiling`; повертає
+/// (код, stdout, stderr) або `None` на зависанні. Код виходу `check` із зупинкою — 1; падіння процесу
+/// (переповнення стека, паніка) дає інший код, і така перевірка червоніє.
+fn run_with_ceiling(dir: &Path, ceiling: Duration) -> Option<(Option<i32>, String, String)> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kit"))
+        .args(["check", "-RepoRoot"])
+        .arg(dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    match rx.recv_timeout(ceiling) {
-        Ok(json) => Some((Some(0), json, String::new())),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Some((Some(101), String::new(), kit::PANIC_TEXT.to_string()))
+    let start = Instant::now();
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            let out = child.wait_with_output().unwrap();
+            return Some((
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            ));
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+        if start.elapsed() > ceiling {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
+
 fn valid_manifest() -> &'static str {
     "version: 1\nproduct: P\nworkspaces:\n  - path: ws\n    sources:\n      ext: { truth: git }\n"
 }
@@ -164,29 +170,24 @@ fn nested_anchors_end_with_error_not_hang() {
         std::fs::write(&target, text).unwrap();
 
         let started = Instant::now();
-        // Strict: перша помилка — зупинка; Lenient: знахідка. В обох — ім'я файла й не зависання.
-        for mode in ["Strict", "Lenient"] {
-            let (code, stdout, stderr) = run_with_ceiling(&d, mode, ceiling)
-                .unwrap_or_else(|| panic!("{what} [{mode}]: зависання понад {ceiling:?}"));
-            assert_eq!(
-                code,
-                Some(0),
-                "{what} [{mode}]: код процесу (паніка дала б не 0): {stderr}"
-            );
-            assert!(
-                !stderr.contains(kit::PANIC_TEXT),
-                "{what} [{mode}]: паніка: {stderr}"
-            );
-            let name = relative.rsplit('/').next().unwrap();
-            assert!(
-                stdout.contains(name) && stdout.contains("не розбирається як YAML"),
-                "{what} [{mode}]: помилка з іменем файла очікувалась:\n{stdout}"
-            );
-            assert!(
-                !stdout.contains("lol"),
-                "{what} [{mode}]: вміст файла в помилці:\n{stdout}"
-            );
-        }
+        let (code, stdout, stderr) = run_with_ceiling(&d, ceiling)
+            .unwrap_or_else(|| panic!("{what}: зависання понад {ceiling:?}"));
+        assert_eq!(
+            code,
+            Some(1),
+            "{what}: код kit.exe check (падіння дало б інший): {stderr}"
+        );
+        let name = relative.rsplit('/').next().unwrap();
+        assert!(
+            stdout.contains(name) && stdout.contains("не розбирається як YAML"),
+            "{what}: помилка з іменем файла очікувалась:
+{stdout}"
+        );
+        assert!(
+            !stdout.contains("lol"),
+            "{what}: вміст файла в помилці:
+{stdout}"
+        );
         assert!(
             started.elapsed() < ceiling,
             "{what}: розбір не вклався в стелю часу"
@@ -210,9 +211,13 @@ fn deep_nesting_ends_with_error_not_crash() {
         ),
     )
     .unwrap();
-    let (code, stdout, stderr) = run_with_ceiling(&d, "Strict", Duration::from_secs(60))
-        .expect("зависання на глибокій вкладеності");
-    assert_eq!(code, Some(0), "код процесу: {stderr}");
+    let (code, stdout, stderr) =
+        run_with_ceiling(&d, Duration::from_secs(60)).expect("зависання на глибокій вкладеності");
+    assert_eq!(
+        code,
+        Some(1),
+        "код kit.exe check (падіння дало б інший): {stderr}"
+    );
     assert!(
         stdout.contains("v8storagekit.yaml") && stdout.contains("не розбирається як YAML"),
         "{stdout}"
